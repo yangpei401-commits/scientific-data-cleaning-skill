@@ -1,0 +1,74 @@
+[
+  {
+    "field": "Hb",
+    "row": 1,
+    "kind": "unit_convert",
+    "before": "120",
+    "after": "12.0",
+    "rule": "factor 0.1 -> g/dL",
+    "reason": "unit normalisation"
+  },
+  {
+    "field": "CRP",
+    "row": 1,
+    "kind": "unit_convert",
+    "before": "5.2 mg/L",
+    "after": "0.52",
+    "rule": "factor 0.1 -> mg/dL",
+    "reason": "unit normalisation"
+  },
+  {
+    "field": "Hb",
+    "row": 2,
+    "kind": "unit_convert",
+    "before": "135",
+    "after": "13.5",
+    "rule": "factor 0.1 -> g/dL",
+    "reason": "unit normalisation"
+  },
+  {
+    "field": "CRP",
+    "row": 2,
+    "kind": "unit_convert",
+    "before": "6.1 mg/L",
+    "after": "0.61",
+    "rule": "factor 0.1 -> mg/dL",
+    "reason": "unit normalisation"
+  },
+  {
+    "field": "Hb",
+    "row": 3,
+    "kind": "outlier",
+    "action": "flagged",
+    "value": "25",
+    "rule": "qc_min=30, qc_max=200",
+    "reason": "value 25.0 below qc_min 30.0"
+  },
+  {
+    "field": "Hb",
+    "row": 3,
+    "kind": "unit_convert",
+    "before": "25",
+    "after": "2.5",
+    "rule": "factor 0.1 -> g/dL",
+    "reason": "unit normalisation"
+  },
+  {
+    "field": "CRP",
+    "row": 5,
+    "kind": "mojibake",
+    "before": "Â±0.5",
+    "after": "±0.5",
+    "rule": "utf8-as-latin1",
+    "reason": "encoding fault"
+  },
+  {
+    "field": "Hb",
+    "row": 5,
+    "kind": "unit_convert",
+    "before": "180",
+    "after": "18.0",
+    "rule": "factor 0.1 -> g/dL",
+    "reason": "unit normalisation"
+  }
+]
