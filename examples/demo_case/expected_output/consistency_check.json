@@ -1,0 +1,46 @@
+{
+  "row_count": {
+    "expected": 5,
+    "actual": 5
+  },
+  "missing": {
+    "sample_id": {
+      "expected": 0,
+      "actual": 0,
+      "ok": true
+    },
+    "Hb": {
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    "CRP": {
+      "expected": 2,
+      "actual": 2,
+      "ok": true
+    }
+  },
+  "outliers": {
+    "sample_id": {
+      "expected": 0,
+      "actual": 0,
+      "ok": true
+    },
+    "Hb": {
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    "CRP": {
+      "expected": 0,
+      "actual": 0,
+      "ok": true
+    }
+  },
+  "duplicate_groups": {
+    "expected": 1,
+    "actual": 1,
+    "ok": true
+  },
+  "consistent": true
+}
