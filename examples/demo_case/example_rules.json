@@ -1,0 +1,19 @@
+{
+  "encoding": "auto",
+  "delimiter": "auto",
+  "missing_types": {
+    "NA": "not_measured",
+    "ND": "not_measured",
+    "-999": "missing_entry",
+    "<LOD": "below_lod"
+  },
+  "fields": [
+    {"name": "sample_id", "alias": ["样品编号", "sample"]},
+    {"name": "Hb", "alias": ["血红蛋白", "hemoglobin"], "unit": "g/L", "to_unit": "g/dL",
+     "factor": 0.1, "qc_min": 30, "qc_max": 200, "nonnegative": true},
+    {"name": "CRP", "alias": ["C反应蛋白"], "unit": "mg/L", "to_unit": "mg/dL",
+     "factor": 0.1, "qc_min": 0, "qc_max": 500, "nonnegative": true}
+  ],
+  "dedup_keys": ["sample_id"],
+  "normalize_keys": ["lower", "strip", "unicode_nfkc", "collapse_space"]
+}
