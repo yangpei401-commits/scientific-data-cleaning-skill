@@ -9,11 +9,15 @@ marked, never filled. Semantic decisions (remove an outlier, resolve a
 near-duplicate) are left to the caller, who appends them to the change log.
 
 Outputs (in --outdir):
+  raw_snapshot.<ext>       byte-identical copy of the original input
+  input_manifest.json      input size/SHA-256, rules hash, script version, seed
   cleaned_table.csv        cleaned table + marker columns
   change_log.json          one entry per cell change: field, row, before, after,
                            kind, rule, reason
   quality_report.md        field-level counts, generated from the cleaned table
                            so numbers are consistent by construction
+  consistency_check.json   re-reads cleaned_table.csv and asserts every report
+                           count equals the table count
   rules_used.json          the rules actually applied
   summary.json             machine-readable summary
   run.log                  input hash, script version, seed, timestamps
@@ -27,11 +31,12 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import unicodedata
 from datetime import datetime, timezone
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SEED = 20261214
 
 # --------------------------------------------------------------------------
@@ -61,6 +66,20 @@ def detect_encoding(data: bytes) -> str:
         return "utf-8-sig"
     if data.startswith(b"\xff\xfe") or data.startswith(b"\xfe\xff"):
         return "utf-16"
+    # UTF-16 without BOM: lots of NUL bytes in the first block.
+    head = data[:400]
+    if head and head.count(b"\x00") > max(8, len(head) // 5):
+        best_u16, best_s = None, -1.0
+        for enc in ("utf-16-le", "utf-16-be"):
+            try:
+                text = data.decode(enc)
+            except UnicodeDecodeError:
+                continue
+            score = _score(text)
+            if score > best_s:
+                best_u16, best_s = enc, score
+        if best_u16:
+            return best_u16
     best, best_score = "utf-8", -1.0
     for enc in CANDIDATE_ENCODINGS:
         try:
@@ -74,37 +93,41 @@ def detect_encoding(data: bytes) -> str:
 
 
 # --------------------------------------------------------------------------
-# Mojibake repair
+# Mojibake repair (UTF-8 bytes decoded as Latin-1 / Windows-1252)
 # --------------------------------------------------------------------------
 
-_MOJIBAKE_MARKERS = ("Â", "Ã", "â", "Î", "Ï", "ð", "œ", "Â°", "Â±", "Âµ", "Ã—", "Ã·")
-
-
-def _looks_like_utf8_as_latin1(s: str) -> bool:
-    return any(m in s for m in _MOJIBAKE_MARKERS)
-
-
 def fix_mojibake(s: str) -> tuple[str, bool]:
-    """Reverse UTF-8 bytes decoded as Latin-1/Windows-1252.
+    """Reverse UTF-8 bytes that were decoded as Latin-1/Windows-1252.
 
-    Returns (repaired, changed). Applied only when the round-trip improves the
-    readability score and does not introduce U+FFFD.
+    Works generically: encode the string back to bytes with the legacy codec
+    and decode the bytes as UTF-8. Legitimate non-ASCII text whose legacy bytes
+    are not valid UTF-8 (e.g. "°", "±", "μ", "é") is left untouched; mojibake
+    such as "Â±" -> "±", "Î¼" -> "μ", "ä¸" -> "中" is repaired. Applied only
+    when the round-trip is valid UTF-8 without U+FFFD and readability does not
+    drop. Up to two rounds handle double-encoding.
     """
-    if not isinstance(s, str) or not s:
+    if not isinstance(s, str) or not s or s.isascii():
         return s, False
-    if not _looks_like_utf8_as_latin1(s):
-        return s, False
-    for enc in ("latin-1", "windows-1252"):
-        try:
-            raw = s.encode(enc)
-            fixed = raw.decode("utf-8")
-        except (UnicodeEncodeError, UnicodeDecodeError, LookupError):
-            continue
-        if "\ufffd" in fixed:
-            continue
-        if fixed != s and _score(fixed) >= _score(s):
-            return fixed, True
-    return s, False
+    cur = s
+    changed_any = False
+    for _ in range(2):
+        improved = False
+        for enc in ("latin-1", "windows-1252"):
+            try:
+                raw = cur.encode(enc)
+                fixed = raw.decode("utf-8")
+            except (UnicodeEncodeError, UnicodeDecodeError, LookupError):
+                continue
+            if "\ufffd" in fixed:
+                continue
+            if fixed != cur and _score(fixed) >= _score(cur):
+                cur = fixed
+                improved = True
+                changed_any = True
+                break
+        if not improved:
+            break
+    return cur, changed_any
 
 
 # --------------------------------------------------------------------------
@@ -135,6 +158,8 @@ def detect_delimiter(first_lines: list[str]) -> str:
 _FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
 _MINUS = "\u2212"  # U+2212 MINUS SIGN
 
+_NUM_LEAD_RE = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*[^\d\s].*$")
+
 
 def normalize_text(s: str) -> str:
     if s is None:
@@ -146,14 +171,35 @@ def normalize_text(s: str) -> str:
     return s.strip()
 
 
-def _parse_number(s: str):
-    t = s.strip().replace(",", "").replace(" ", "")
-    if not t:
+def _to_float(value):
+    if value is None or value == "":
         return None
     try:
-        return float(t)
-    except ValueError:
+        return float(str(value).strip())
+    except (TypeError, ValueError):
         return None
+
+
+def _parse_number(s: str):
+    """Parse a numeric cell. Accepts thousands commas and a trailing unit,
+    e.g. '1,234.5' or '120 g/L'. Returns float or None."""
+    if s is None:
+        return None
+    t = str(s).strip()
+    if not t:
+        return None
+    compact = t.replace(",", "").replace(" ", "")
+    try:
+        return float(compact)
+    except ValueError:
+        pass
+    m = _NUM_LEAD_RE.match(t)
+    if m:
+        try:
+            return float(m.group(1))
+        except ValueError:
+            return None
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -174,7 +220,6 @@ DEFAULT_SENTINELS = {
     "ND": "not_measured",
     "nd": "not_measured",
     "N.D.": "not_measured",
-    "N/A": "not_measured",
 }
 
 _BELOW_LOD_RE = re.compile(r"^<[=\s]*([0-9.,eE+-]+|LOD|LOQ|DL)$", re.I)
@@ -199,7 +244,8 @@ def flag_outlier(value: str, field: dict) -> tuple[str, str]:
     num = _parse_number(value)
     if num is None:
         return "normal", ""
-    qmin, qmax = field.get("qc_min"), field.get("qc_max")
+    qmin = _to_float(field.get("qc_min", field.get("min", field.get("valid_min"))))
+    qmax = _to_float(field.get("qc_max", field.get("max", field.get("valid_max"))))
     if qmin is not None and num < qmin:
         return "suspicious", f"value {num} below qc_min {qmin}"
     if qmax is not None and num > qmax:
@@ -230,7 +276,7 @@ def normalize_key(value: str, rules: list[str]) -> str:
 
 
 # --------------------------------------------------------------------------
-# Main
+# Reading
 # --------------------------------------------------------------------------
 
 def read_table(path: str, rules: dict) -> tuple[list[str], list[list[str]], dict]:
@@ -241,13 +287,14 @@ def read_table(path: str, rules: dict) -> tuple[list[str], list[list[str]], dict
     try:
         text = data.decode(enc)
     except (UnicodeDecodeError, LookupError):
-        text = data.decode(detect_encoding(data))
+        enc = detect_encoding(data)
+        text = data.decode(enc)
     if text.startswith("\ufeff"):
         text = text.lstrip("\ufeff")
 
     lines = [ln for ln in text.splitlines() if ln.strip()]
     if not lines:
-        return [], [], {"encoding": enc, "delimiter": ",", "rows": 0}
+        return [], [], {"encoding": enc, "delimiter": ",", "rows": 0, "header_changes": []}
 
     delim = rules.get("delimiter")
     if not delim or delim == "auto":
@@ -255,11 +302,18 @@ def read_table(path: str, rules: dict) -> tuple[list[str], list[list[str]], dict
     reader = csv.reader(lines, delimiter=delim)
     rows = [r for r in reader if r]
     if not rows:
-        return [], [], {"encoding": enc, "delimiter": delim, "rows": 0}
+        return [], [], {"encoding": enc, "delimiter": delim, "rows": 0, "header_changes": []}
 
-    header = [normalize_text(c) for c in rows[0]]
+    header, header_changes = [], []
+    for ci, cell in enumerate(rows[0]):
+        fixed, changed = fix_mojibake(cell)
+        norm = normalize_text(fixed)
+        if changed:
+            header_changes.append({"col": ci + 1, "before": cell, "after": norm})
+        header.append(norm)
     body = rows[1:]
-    return header, body, {"encoding": enc, "delimiter": delim, "rows": len(body)}
+    return header, body, {"encoding": enc, "delimiter": delim, "rows": len(body),
+                          "header_changes": header_changes}
 
 
 def resolve_field(header: list[str], fspec: dict) -> int | None:
@@ -273,6 +327,56 @@ def resolve_field(header: list[str], fspec: dict) -> int | None:
             return i
     return None
 
+
+# --------------------------------------------------------------------------
+# Consistency check: re-read the written table and compare with report counts
+# --------------------------------------------------------------------------
+
+def verify_consistency(out_path: str, header: list[str], n_rows: int, sentinels: dict,
+                       missing_expected: dict, outlier_expected: dict,
+                       dup_groups_expected: dict) -> dict:
+    with open(out_path, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+
+    checks = {"row_count": {"expected": n_rows, "actual": len(rows)}}
+    ok = len(rows) == n_rows
+
+    for name in header:
+        # missing counts straight from the written cells
+        actual_missing = sum(1 for r in rows if classify_missing(r.get(name, ""), sentinels))
+        exp = missing_expected.get(name, 0)
+        checks.setdefault("missing", {})[name] = {"expected": exp, "actual": actual_missing,
+                                                  "ok": exp == actual_missing}
+        ok = ok and exp == actual_missing
+        # outlier counts from the marker column
+        actual_out = 0
+        for r in rows:
+            marker = r.get("_outlier_flag", "") or ""
+            for part in [p.strip() for p in marker.split(";") if p.strip()]:
+                if part.startswith(name + ":"):
+                    actual_out += 1
+        exp_o = outlier_expected.get(name, 0)
+        checks.setdefault("outliers", {})[name] = {"expected": exp_o, "actual": actual_out,
+                                                   "ok": exp_o == actual_out}
+        ok = ok and exp_o == actual_out
+
+    if "_duplicate_group" in (rows[0].keys() if rows else []):
+        from collections import Counter
+        cnt = Counter(r.get("_duplicate_group", "") for r in rows if r.get("_duplicate_group", ""))
+        actual_groups = sum(1 for v in cnt.values() if v > 1)
+    else:
+        actual_groups = 0
+    checks["duplicate_groups"] = {"expected": len(dup_groups_expected), "actual": actual_groups,
+                                  "ok": len(dup_groups_expected) == actual_groups}
+    ok = ok and len(dup_groups_expected) == actual_groups
+
+    checks["consistent"] = ok
+    return checks
+
+
+# --------------------------------------------------------------------------
+# Main
+# --------------------------------------------------------------------------
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Deterministic tabular cleaning helper")
@@ -288,6 +392,25 @@ def main() -> int:
     log = logging.getLogger("clean")
     t0 = datetime.now(timezone.utc)
 
+    # --- raw snapshot + input manifest (bytes untouched) ---
+    raw_bytes = open(args.data, "rb").read()
+    raw_sha = hashlib.sha256(raw_bytes).hexdigest()
+    rs_name = "raw_snapshot" + (os.path.splitext(args.data)[1] or ".dat")
+    shutil.copyfile(args.data, os.path.join(args.outdir, rs_name))
+    rules_bytes = open(args.rules, "rb").read()
+    manifest = {
+        "input_file": os.path.basename(args.data),
+        "input_bytes": len(raw_bytes),
+        "input_sha256": raw_sha,
+        "raw_snapshot": rs_name,
+        "rules_file": os.path.basename(args.rules),
+        "rules_sha256": hashlib.sha256(rules_bytes).hexdigest(),
+        "script_version": VERSION,
+        "seed": args.seed,
+    }
+    json.dump(manifest, open(os.path.join(args.outdir, "input_manifest.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=2)
+
     rules = json.load(open(args.rules, encoding="utf-8"))
     sentinels = dict(DEFAULT_SENTINELS)
     sentinels.update(rules.get("missing_types", {}))
@@ -295,10 +418,11 @@ def main() -> int:
     header, body, meta = read_table(args.data, rules)
     if not header:
         report = {"status": "empty_or_unreadable", "encoding": meta.get("encoding"),
-                  "delimiter": meta.get("delimiter"), "rows": 0, "columns": 0}
+                  "delimiter": meta.get("delimiter"), "rows": 0, "columns": 0,
+                  "raw_snapshot": rs_name, "input_sha256": raw_sha}
         json.dump(report, open(os.path.join(args.outdir, "quality_report.json"), "w", encoding="utf-8"),
                   ensure_ascii=False, indent=2)
-        log.info("empty_or_unreadable input=%s", args.data)
+        log.info("empty_or_unreadable input=%s sha256=%s", args.data, raw_sha[:16])
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
 
@@ -309,6 +433,11 @@ def main() -> int:
             field_idx[i] = fspec
 
     changes = []
+    for hc in meta.get("header_changes", []):
+        changes.append({"field": hc["before"], "row": 0, "kind": "mojibake_header",
+                        "before": hc["before"], "after": hc["after"],
+                        "rule": "utf8-as-latin1", "reason": "encoding fault (header)"})
+
     n_headers = len(header)
     # marker columns appended per row
     MISSING_COL = n_headers
@@ -318,13 +447,13 @@ def main() -> int:
     conv_cols = []  # list of (source_col, new_col_index, factor, field_spec)
     out_header = list(header) + ["_missing_type", "_outlier_flag"]
     for ci, fspec in field_idx.items():
-        factor = fspec.get("factor")
-        to_unit = fspec.get("to_unit")
-        if factor is not None and to_unit and float(factor) != 1.0:
+        factor = _to_float(fspec.get("factor", fspec.get("conversion_factor")))
+        to_unit = fspec.get("to_unit", fspec.get("target_unit"))
+        if factor is not None and to_unit and factor != 1.0:
             col_name = f"{header[ci]}_{to_unit}"
             if col_name not in out_header:
                 out_header.append(col_name)
-            conv_cols.append((ci, out_header.index(col_name), float(factor), fspec))
+            conv_cols.append((ci, out_header.index(col_name), factor, fspec))
 
     outlier_by_field = {header[ci]: 0 for ci in field_idx}
     missing_by_field = {h: 0 for h in header}
@@ -389,7 +518,7 @@ def main() -> int:
             conv_values.append(repr(round(converted, 12)))
             changes.append({"field": header[ci], "row": ri + 1, "kind": "unit_convert",
                             "before": row[ci], "after": repr(round(converted, 12)),
-                            "rule": f"factor {factor} -> {fspec.get('to_unit')}",
+                            "rule": f"factor {factor} -> {fspec.get('to_unit', fspec.get('target_unit'))}",
                             "reason": "unit normalisation"})
         row.extend(conv_values)
         cleaned.append(row)
@@ -454,13 +583,21 @@ def main() -> int:
     n_missing_total = sum(missing_by_field.values())
     n_outlier_total = sum(outlier_by_field.values())
     n_changes = len(changes)
-    n_moji = sum(1 for c in changes if c["kind"] == "mojibake")
+    n_moji = sum(1 for c in changes if str(c["kind"]).startswith("mojibake"))
     n_conv = sum(1 for c in changes if c["kind"] == "unit_convert")
     n_out_ch = sum(1 for c in changes if c["kind"] == "outlier")
 
+    # 7b) consistency check: re-read written table and compare with the stats above
+    consistency = verify_consistency(out_path, header, meta["rows"], sentinels,
+                                     missing_by_field, outlier_by_field, dup_groups)
+    json.dump(consistency, open(os.path.join(args.outdir, "consistency_check.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=2)
+    if not consistency.get("consistent"):
+        log.warning("consistency check FAILED: %s", consistency)
+
     # 8) quality report (generated from the table, consistent by construction)
     md = ["# 数据质量报告", "",
-          f"- 输入：`{os.path.basename(args.data)}`",
+          f"- 输入：`{os.path.basename(args.data)}`（SHA-256 `{raw_sha}`）",
           f"- 编码：{meta.get('encoding')}　分隔符：`{meta.get('delimiter')}`",
           f"- 行数（数据）：{meta.get('rows')}　列数：{len(header)}",
           f"- 变更条数：{n_changes}",
@@ -479,7 +616,9 @@ def main() -> int:
            f"- 单位转换：{n_conv} 处",
            f"- 异常标记：{n_out_ch} 处（仅标记，未改值）",
            "", "## 一致性声明", "",
-           "本报告所有数字由清洗后表格程序化统计生成，逐项与 `cleaned_table.csv` 一致。"]
+           ("经 `consistency_check.json` 重读清洗表逐项断言：本报告所有数字与 `cleaned_table.csv` 一致（已通过）。"
+            if consistency.get("consistent") else
+            "警告：一致性自检未通过，请查看 `consistency_check.json`；本报告数字与结果表不一致，需修正后再交付。")]
     open(os.path.join(args.outdir, "quality_report.md"), "w", encoding="utf-8").write("\n".join(md))
 
     json.dump(changes, open(os.path.join(args.outdir, "change_log.json"), "w", encoding="utf-8"),
@@ -489,19 +628,21 @@ def main() -> int:
               open(os.path.join(args.outdir, "rules_used.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
 
-    summary = {"status": "ok", "encoding": meta.get("encoding"), "delimiter": meta.get("delimiter"),
+    summary = {"status": "ok" if consistency.get("consistent") else "partial", "encoding": meta.get("encoding"),
+               "delimiter": meta.get("delimiter"),
                "rows": meta.get("rows"), "columns": len(header), "changes": n_changes,
                "missing_total": n_missing_total, "outliers": n_outlier_total,
                "duplicate_groups": len(dup_groups), "duplicate_rows": n_dup_rows,
+               "consistent": bool(consistency.get("consistent")),
+               "raw_snapshot": rs_name,
                "cleaned_table": "cleaned_table.csv", "quality_report": "quality_report.md",
-               "change_log": "change_log.json"}
+               "change_log": "change_log.json", "consistency_check": "consistency_check.json"}
     json.dump(summary, open(os.path.join(args.outdir, "summary.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
 
-    sha = hashlib.sha256(open(args.data, "rb").read()).hexdigest()
-    log.info("input=%s sha256=%s rows=%s cols=%s changes=%s missing=%s outliers=%s dup_groups=%s version=%s seed=%s elapsed=%.2fs",
-             args.data, sha[:16], meta.get("rows"), len(header), n_changes, n_missing_total,
-             n_outlier_total, len(dup_groups), VERSION, args.seed,
+    log.info("input=%s sha256=%s rows=%s cols=%s changes=%s missing=%s outliers=%s dup_groups=%s consistent=%s version=%s seed=%s elapsed=%.2fs",
+             args.data, raw_sha[:16], meta.get("rows"), len(header), n_changes, n_missing_total,
+             n_outlier_total, len(dup_groups), consistency.get("consistent"), VERSION, args.seed,
              (datetime.now(timezone.utc) - t0).total_seconds())
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
