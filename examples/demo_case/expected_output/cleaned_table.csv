@@ -1,0 +1,6 @@
+sample_id,Hb,CRP,_missing_type,_outlier_flag,Hb_g/dL,CRP_mg/dL,_duplicate_group
+S01,120,5.2 mg/L,,,12.0,0.52,1
+s01,135,6.1 mg/L,,,13.5,0.61,1
+S02,25,-999,CRP:missing_entry,Hb:suspicious,2.5,,2
+S03,NA,<LOD,Hb:not_measured; CRP:below_lod,,,,3
+S04,180,±0.5,,,18.0,,4
