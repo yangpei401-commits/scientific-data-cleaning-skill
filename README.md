@@ -24,10 +24,10 @@ submission/
 
 1. 读入 `/input/case.json`、`task.md`、数据字典、清洗工作单，提取字段语义、单位、QC 上下限、缺失哨兵、主键，整理成 `rules.json`（模板见 `templates/rules_config.json`）。
 2. 对原始输入做只读快照并计算 SHA-256。
-3. 运行机械清洗：
+3. 运行机械清洗（若当前目录不是 Skill 根目录，用 Skill 安装目录的绝对路径，如 `/skills/weekly-skill/scripts/clean_tabular.py`）：
 
 ```bash
-python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdir work/cleaned
+python /skills/weekly-skill/scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdir work/cleaned
 ```
 
 4. Agent 逐字段核对脚本输出，处理脚本无法判断的主观项（异常值是否剔除、近似重复是否同批），并把决定追加进变更记录。
@@ -52,6 +52,7 @@ python scripts/validate_result.py --case /input/case.json --result /app/output/r
 ## 关键方法
 
 - **编码与乱码修复**：字节流多编码探测（BOM → UTF-8 → GB18030 → Big5 → Windows-1252 → Latin-1，含无 BOM 的 UTF-16 启发式），表头与单元格都修复；通用往返还原"UTF-8 被按 Latin-1/1252 解码"的乱码（`Â±`→`±`、`Î¼`→`μ`、`ä¸`→`中` 等），合法非 ASCII 文本不受影响。
+- **表格形态鲁棒**：自动识别逗号/分号/制表符/竖线分隔与 Markdown 管道表；字段名匹配支持表头单位注记（`Hb (g/L)`、`CRP [mg/L]`、`Hb_g/L`）；清理 NUL 等控制字符与 Excel 文本包装 `="120"`。
 - **缺失值四分类**：未检测 / 低于检出限 / 录入缺失 / 真值 0，只标记不填补。
 - **异常值标记**：QC 上下限优先、物理边界（非负）辅助，只标记不改值；支持带单位后缀的数值（如 `120 g/L`）解析。
 - **重复分组**：主键规范化（大小写/空格/单位/全角/NFKC）后分组，保留决定交 Agent。
