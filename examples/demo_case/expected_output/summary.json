@@ -1,0 +1,18 @@
+{
+  "status": "ok",
+  "encoding": "utf-8",
+  "delimiter": ",",
+  "rows": 5,
+  "columns": 3,
+  "changes": 8,
+  "missing_total": 3,
+  "outliers": 1,
+  "duplicate_groups": 1,
+  "duplicate_rows": 2,
+  "consistent": true,
+  "raw_snapshot": "raw_snapshot.csv",
+  "cleaned_table": "cleaned_table.csv",
+  "quality_report": "quality_report.md",
+  "change_log": "change_log.json",
+  "consistency_check": "consistency_check.json"
+}
