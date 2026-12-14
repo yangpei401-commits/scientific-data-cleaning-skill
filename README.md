@@ -9,11 +9,15 @@ submission/
 ├── SKILL.md                  Skill 本体（name/description frontmatter + 完整指令）
 ├── SUBMISSION.md             提交说明（好任务 / 好作品 / 好效果）
 ├── README.md                 本文档（使用与方法说明）
+├── GITHUB_URL.txt            作品公开仓库链接
 ├── scripts/
-│   └── clean_tabular.py      确定性清洗脚本（仅标准库）
-└── templates/
-    ├── rules_config.json     字段级规则配置模板
-    └── quality_report.md     数据质量报告模板
+│   ├── clean_tabular.py      确定性清洗脚本（仅标准库）
+│   └── validate_result.py    检查 result.json 是否覆盖 output_contract 字段与 case_id
+├── templates/
+│   ├── rules_config.json     字段级规则配置模板
+│   └── quality_report.md     数据质量报告模板
+└── examples/
+    └── demo_case/            合成最小调用示例（示意，非正式案例结果）
 ```
 
 ## 调用方式
@@ -27,24 +31,35 @@ python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdi
 ```
 
 4. Agent 逐字段核对脚本输出，处理脚本无法判断的主观项（异常值是否剔除、近似重复是否同批），并把决定追加进变更记录。
-5. 核对质量报告数字与清洗表一致，产出最终交付物。
+5. 核对质量报告数字与清洗表一致（脚本自动生成 `consistency_check.json` 做重读断言），产出最终交付物。
+6. 组装 `/app/output/result.json` 后运行契约自检：
+
+```bash
+python scripts/validate_result.py --case /input/case.json --result /app/output/result.json
+```
 
 ## 输入输出
 
 - 输入：原始数据文件 + `rules.json`（字段规则）。
 - 输出（`--outdir` 下）：
+  - `raw_snapshot.*` / `input_manifest.json`：原始输入只读快照与 SHA-256 清单；
   - `cleaned_table.csv`：清洗后表，附加 `_missing_type` / `_outlier_flag` / `_duplicate_group` 及单位换算列；
   - `change_log.json`：每条改动（字段、行、原值、新值、类型、规则、理由）；
   - `quality_report.md`：字段级问题清单与动作，数字由清洗表程序化统计生成；
+  - `consistency_check.json`：重读清洗表逐项断言报告数字与表一致；
   - `rules_used.json` / `summary.json` / `run.log`：规则回显、汇总与运行日志（输入哈希、版本、种子、耗时）。
 
 ## 关键方法
 
-- **编码与乱码修复**：字节流多编码探测（BOM → UTF-8 → GB18030 → Big5 → Windows-1252 → Latin-1），并对"UTF-8 被按 Latin-1/1252 解码"的典型乱码（`Â±`→`±`、`Î¼`→`μ`、`âˆ'`→`−` 等）做可逆往返修复。
+- **编码与乱码修复**：字节流多编码探测（BOM → UTF-8 → GB18030 → Big5 → Windows-1252 → Latin-1，含无 BOM 的 UTF-16 启发式），表头与单元格都修复；通用往返还原"UTF-8 被按 Latin-1/1252 解码"的乱码（`Â±`→`±`、`Î¼`→`μ`、`ä¸`→`中` 等），合法非 ASCII 文本不受影响。
 - **缺失值四分类**：未检测 / 低于检出限 / 录入缺失 / 真值 0，只标记不填补。
-- **异常值标记**：QC 上下限优先、物理边界（非负）辅助，只标记不改值。
+- **异常值标记**：QC 上下限优先、物理边界（非负）辅助，只标记不改值；支持带单位后缀的数值（如 `120 g/L`）解析。
 - **重复分组**：主键规范化（大小写/空格/单位/全角/NFKC）后分组，保留决定交 Agent。
-- **无损单位换算**：原始值与换算值并存，换算因子写入映射与变更记录。
+- **无损单位换算**：原始值与换算值并存，换算因子写入映射与变更记录；换算前按量纲核对因子（如 `g/L → mg/L` ×1000；`mg/L` 与 `μg/mL` 数值等价、因子 1）。
+
+## 最小调用示例
+
+`examples/demo_case/` 提供了**合成示例**（非正式案例结果）：`example_input.csv` + `example_rules.json` + `expected_output/`，覆盖缺失哨兵、异常标记、近似重复、乱码修复、单位换算与一致性自检。
 
 ## 适用场景与限制
 
