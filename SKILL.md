@@ -7,6 +7,18 @@ description: 科研数据清洗与处理。用于清洗、核对和交付科研�
 
 本 Skill 让 Agent 在**不臆造数据、不静默改动**的前提下，对科研表格数据做一次可复核、可复跑的清洗。核心不是"多写几行通用脚本"，而是**先读懂数据字典与工作单，再逐字段、逐记录地处理，并让每一步都能溯源**。
 
+## 快速执行清单（时间紧就照这 7 步做）
+
+1. 读 `/input/case.json`、`task.md` 及其中指向的数据文件/字典/工作单/单位与 QC 规则；**不要凭文件名或标签猜测内容**。
+2. 从字典和工作单提取字段语义、别名、单位、QC 上下限、缺失哨兵、主键，写成 `rules.json`（模板 `templates/rules_config.json`）。
+3. 运行 `python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdir /app/work/cleaned`（脚本自动保留 `raw_snapshot.*` 与 `input_manifest.json`，不改原文件）。
+4. 逐字段复核脚本输出：编码乱码是否还原、缺失四分类是否正确、异常值只标不改、单位因子与有效位是否正确；无法由脚本判断的主观项由 Agent 写明理由并追加进变更记录。
+5. 重复记录按字典主键 + 规范化（大小写/空格/全角/单位写法）分组，明确保留哪条、依据是什么。
+6. 核对 `quality_report.md` 与 `cleaned_table.csv`；脚本会自动重读写出的表做一致性断言并生成 `consistency_check.json`。
+7. 组装 `/app/output/result.json`（必须包含 `case_id` 与 `case.json` 中 `output_contract` 的全部字段），再运行 `python scripts/validate_result.py --case /input/case.json --result /app/output/result.json` 自检。
+
+**红线**：不得用均值/中位数/模型预测填补缺失或无效源值；不得从汇总表反推总体统计；不得静默改值或覆盖原始文件；不得伪造结果或把未完成说成成功。
+
 ## 0. 硬性原则（违反任意一条即算失败）
 
 1. **先读再动**：动手前必须读完并记录输入文件的字段语义、数据字典、单位规则、QC 规则和工作单要求。不读字典就清洗 = 直接出错。
@@ -92,7 +104,7 @@ python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdi
 - 编码：见第 4 节。
 - 分隔符：自动探测（逗号/分号/制表符/竖线/多空格）。
 - 数值：统一千分位、科学计数法、全角数字、`−`/`-` 连字符；保留原始字符串与解析后的数值，精度不截断。
-- 单位：按字段单位规则换算（如 `mg/L` ↔ `μg/mL` 因子 1000），**保留原始值与原始单位，另存换算值与目标单位**，换算因子写入映射表；有效数字按规则标注，不静默四舍五入。
+- 单位：按字段单位规则换算，换算前先核对量纲。例：`g/L` → `mg/L` 因子 1000（1 g/L = 1000 mg/L）；`mg/L` 与 `μg/mL` **数值等价、因子为 1**（1 mg/L = 1 μg/mL），只需统一写法，不能乘 1000。**保留原始值与原始单位，另存换算值与目标单位**，换算因子写入映射表；有效数字按规则标注，不静默四舍五入。
 - 日期/时区：解析后保留 ISO 格式与原始时区，转换写明偏移。
 
 ### 3.5 数据质量报告（字段级 + 数字可核对）
@@ -130,6 +142,7 @@ python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdi
   "cleaned_table": "cleaned_table.csv",
   "results": {"rows": 0, "columns": 0, "statistics": {...}},
   "quality_report": "quality_report.md",
+  "consistency_check": "consistency_check.json",
   "changes": {"count": 0, "log": "change_log.json"},
   "anomalies": {"missing": {...}, "outliers": [...], "duplicates": [...], "unexplained": [...]},
   "rules": "rules.json",
@@ -138,27 +151,27 @@ python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdi
 }
 ```
 
-若 `output_contract` 与上述字段冲突，以题面/契约为准；其余可编辑产物（清洗表、报告、日志）也放到 `/app/output`。**不伪造软件状态或数据**；部分结果必须写明边界。
+若 `output_contract` 与上述字段冲突，**以题面/契约定义为准**（字段名、层级、类型都照契约）；其余可编辑产物（清洗表、报告、日志）也放到 `/app/output`。写完后用 `python scripts/validate_result.py --case /input/case.json --result /app/output/result.json` 检查 `case_id` 与契约字段是否齐全，结果落在 `validate_result.json`。**不伪造软件状态或数据**；部分结果必须写明边界。
 
 ## 7. 脚本使用（`scripts/clean_tabular.py`）
 
-自包含（仅 Python 标准库），读 `--rules rules.json` 对数据文件做确定性清洗，产出：清洗表、`change_log.json`、`quality_report.md`、`rules_used.json`、`run.log`。
+自包含（仅 Python 标准库），读 `--rules rules.json` 对数据文件做确定性清洗，产出：清洗表 `cleaned_table.csv`、原始快照 `raw_snapshot.*` 与 `input_manifest.json`（输入哈希/大小）、`change_log.json`、`rules_used.json`、`quality_report.md`、`consistency_check.json`（重读清洗表核对报告数字）、`summary.json`、`run.log`。附带 `scripts/validate_result.py` 用于检查 `result.json` 是否覆盖 `output_contract` 字段与 `case_id`。
 
-`rules.json` 结构（模板见 `templates/rules_config.json`）：
+`rules.json` 结构（模板见 `templates/rules_config.json`；`factor` 表示「原值 × factor = 目标单位值」）：
 ```json
 {
-  "encoding": ["utf-8", "gb18030", "big5", "windows-1252", "latin-1"],
+  "encoding": "auto | utf-8 | gb18030 | big5 | windows-1252 | latin-1",
   "delimiter": "auto | , | ; | \\t | |",
-  "missing_sentinels": ["", "NA", "-999", "-9999", "ND", "<LOD"],
-  "missing_types": {"NA": "not_measured", "-999": "missing_entry", "ND": "not_measured", "<LOD": "below_lod"},
+  "missing_types": {"NA": "not_measured", "ND": "not_measured", "-999": "missing_entry", "<LOD": "below_lod"},
   "fields": [
-    {"name": "Hb", "alias": ["血红蛋白", "hemoglobin"], "unit": "g/L", "to_unit": "g/L", "factor": 1,
-     "qc_min": 30, "qc_max": 200, "lod": null, "sig_figs": 2, "missing_sentinels": []}
+    {"name": "hemoglobin", "alias": ["Hb", "血红蛋白"], "unit": "g/L", "to_unit": "g/dL", "factor": 0.1,
+     "qc_min": 30, "qc_max": 200, "nonnegative": true, "sig_figs": 2}
   ],
-  "dedup_keys": ["sample_id", "visit"],
-  "normalize_keys": ["lower", "strip", "unicode_nfkc"]
+  "dedup_keys": ["sample_id"],
+  "normalize_keys": ["lower", "strip", "unicode_nfkc", "collapse_space"]
 }
 ```
+（`qc_min`/`qc_max` 针对**原始单位**的数值判定；单位换算列另存，不覆盖原始值。字段规则也可用别名 `min`/`max`/`target_unit`/`conversion_factor`。）
 
 脚本只做第 3 节的机械步骤；主观判断（是否剔除异常、近似重复是否同批）由 Agent 在步骤 4 完成并追加到变更记录。
 
@@ -168,12 +181,15 @@ python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdi
 ```bash
 python scripts/clean_tabular.py --data example.csv --rules rules.json --outdir work/cleaned
 ```
-示意输出（标明为示例）：
+示意输出（**合成示例，非正式案例结果**；完整样例见 `examples/demo_case/`）：
 ```
-work/cleaned/cleaned_table.csv    # 清洗后表（含 _missing_type/_outlier_flag/_duplicate_group 列）
-work/cleaned/change_log.json      # 每条：字段/行/原值/新值/规则/理由
-work/cleaned/quality_report.md    # 字段级问题清单，数字与表一致
-work/cleaned/run.log              # 输入哈希、脚本版本、种子、运行时间
+work/cleaned/raw_snapshot.csv         # 原始输入只读快照（字节不变）
+work/cleaned/input_manifest.json      # 输入文件名/大小/SHA-256
+work/cleaned/cleaned_table.csv        # 清洗后表（含 _missing_type/_outlier_flag/_duplicate_group 列）
+work/cleaned/change_log.json          # 每条：字段/行/原值/新值/规则/理由
+work/cleaned/quality_report.md        # 字段级问题清单，数字与表一致
+work/cleaned/consistency_check.json   # 重读清洗表的一致性断言结果
+work/cleaned/run.log                  # 输入哈希、脚本版本、种子、运行时间
 ```
 
 ## 9. 异常与边界
