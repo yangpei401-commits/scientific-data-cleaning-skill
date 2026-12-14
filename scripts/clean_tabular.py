@@ -36,7 +36,7 @@ import sys
 import unicodedata
 from datetime import datetime, timezone
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SEED = 20261214
 
 # --------------------------------------------------------------------------
@@ -164,10 +164,16 @@ _NUM_LEAD_RE = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\
 def normalize_text(s: str) -> str:
     if s is None:
         return ""
+    s = str(s)
+    # Excel text-storage wrapper, e.g. ="120" -> 120
+    if len(s) >= 3 and s.startswith('="') and s.endswith('"'):
+        s = s[2:-1]
+    # control characters that break CSV/display
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", s)
     s = unicodedata.normalize("NFKC", s)
     s = s.replace(_MINUS, "-").replace("\u2013", "-").replace("\u2014", "-")
     s = s.translate(_FULLWIDTH_DIGITS)
-    s = s.replace("\u00a0", " ").replace("\u200b", "")
+    s = s.replace("\u00a0", " ").replace("\u200b", "").replace("\u2060", "")
     return s.strip()
 
 
@@ -297,7 +303,14 @@ def read_table(path: str, rules: dict) -> tuple[list[str], list[list[str]], dict
         return [], [], {"encoding": enc, "delimiter": ",", "rows": 0, "header_changes": []}
 
     delim = rules.get("delimiter")
-    if not delim or delim == "auto":
+    # Markdown pipe table: header | --- | --- | rows
+    md_sep = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$")
+    md_table = len(lines) >= 2 and "|" in lines[0] and bool(md_sep.match(lines[1]))
+    if md_table:
+        lines = [lines[0]] + lines[2:]
+        lines = [ln.strip().strip("|").strip() for ln in lines]
+        delim = "|"
+    elif not delim or delim == "auto":
         delim = detect_delimiter(lines[:20])
     reader = csv.reader(lines, delimiter=delim)
     rows = [r for r in reader if r]
@@ -316,15 +329,40 @@ def read_table(path: str, rules: dict) -> tuple[list[str], list[list[str]], dict
                           "header_changes": header_changes}
 
 
+def _header_base(h: str) -> str:
+    """Strip a trailing unit annotation, e.g. 'Hb (g/L)' -> 'hb'."""
+    t = normalize_text(h).lower()
+    t = re.sub(r"\s*[\(\[].*?[\)\]]\s*$", "", t)
+    return t.strip()
+
+
 def resolve_field(header: list[str], fspec: dict) -> int | None:
     name = normalize_text(fspec.get("name", ""))
-    aliases = {normalize_text(a) for a in fspec.get("alias", [])}
+    aliases = [normalize_text(a) for a in fspec.get("alias", [])]
+    keys = [k for k in [name] + aliases if k]
+    if not keys:
+        return None
+    # 1) exact name
     for i, h in enumerate(header):
         if normalize_text(h) == name:
             return i
+    # 2) exact alias (case-insensitive)
+    alias_l = {a.lower() for a in aliases}
     for i, h in enumerate(header):
-        if normalize_text(h) in aliases:
+        if normalize_text(h).lower() in alias_l:
             return i
+    # 3) header with a trailing unit annotation, e.g. 'Hb (g/L)' / '血红蛋白 [g/L]'
+    key_bases = {_header_base(k) for k in keys}
+    for i, h in enumerate(header):
+        if _header_base(h) in key_bases:
+            return i
+    # 4) prefixed unit form, e.g. 'Hb_g/L' or 'CRP mg/L'
+    for i, h in enumerate(header):
+        hl = normalize_text(h).lower()
+        for k in keys:
+            kl = normalize_text(k).lower()
+            if hl.startswith(kl + " ") or hl.startswith(kl + "_") or hl.startswith(kl + "("):
+                return i
     return None
 
 
