@@ -9,13 +9,15 @@ description: 科研数据清洗与处理。用于清洗、核对和交付科研�
 
 ## 快速执行清单（时间紧就照这 7 步做）
 
-1. 读 `/input/case.json`、`task.md` 及其中指向的数据文件/字典/工作单/单位与 QC 规则；**不要凭文件名或标签猜测内容**。
-2. 从字典和工作单提取字段语义、别名、单位、QC 上下限、缺失哨兵、主键，写成 `rules.json`（模板 `templates/rules_config.json`）。
-3. 运行 `python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdir /app/work/cleaned`（脚本自动保留 `raw_snapshot.*` 与 `input_manifest.json`，不改原文件）。
+**路径约定**：本 Skill 的安装目录（下称 `$SKILL_DIR`，即包含本 `SKILL.md` 的目录，官方运行环境中通常为 `/skills/weekly-skill`）下的 `scripts/`、`templates/` 才是随附资源。若当前工作目录不是 Skill 根目录，**请使用 Skill 的绝对路径**，例如 `python /skills/weekly-skill/scripts/clean_tabular.py ...`；不确定时先 `ls /skills/weekly-skill/scripts` 或查找 `clean_tabular.py` 确认路径。
+
+1. 读 `/input/case.json`、`task.md` 及其中指向的数据文件/字典/工作单/单位与 QC 规则；**不要凭文件名或标签猜测内容**。若数据是 `.xlsx`/`.json`/多工作表，用环境已有库（如 pandas/openpyxl）只读转成 CSV（每表一个文件，保留原始单元格字符串），不要跳过原始快照。
+2. 从字典和工作单提取字段语义、别名、单位、QC 上下限、缺失哨兵、主键，写成 `rules.json`（模板 `$SKILL_DIR/templates/rules_config.json`）。
+3. 运行 `python $SKILL_DIR/scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdir /app/work/cleaned`（脚本自动保留 `raw_snapshot.*` 与 `input_manifest.json`，不改原文件）。
 4. 逐字段复核脚本输出：编码乱码是否还原、缺失四分类是否正确、异常值只标不改、单位因子与有效位是否正确；无法由脚本判断的主观项由 Agent 写明理由并追加进变更记录。
 5. 重复记录按字典主键 + 规范化（大小写/空格/全角/单位写法）分组，明确保留哪条、依据是什么。
 6. 核对 `quality_report.md` 与 `cleaned_table.csv`；脚本会自动重读写出的表做一致性断言并生成 `consistency_check.json`。
-7. 组装 `/app/output/result.json`（必须包含 `case_id` 与 `case.json` 中 `output_contract` 的全部字段），再运行 `python scripts/validate_result.py --case /input/case.json --result /app/output/result.json` 自检。
+7. 组装 `/app/output/result.json`（必须包含 `case_id` 与 `case.json` 中 `output_contract` 的全部字段），再运行 `python $SKILL_DIR/scripts/validate_result.py --case /input/case.json --result /app/output/result.json` 自检。
 
 **红线**：不得用均值/中位数/模型预测填补缺失或无效源值；不得从汇总表反推总体统计；不得静默改值或覆盖原始文件；不得伪造结果或把未完成说成成功。
 
@@ -51,10 +53,11 @@ description: 科研数据清洗与处理。用于清洗、核对和交付科研�
 - 把这些整理成一份规则文件 `rules.json`（字段 → 处理规则），供脚本复用；**规则要可读、可改**。
 
 ### 步骤 3：机械清洗（交给 `scripts/clean_tabular.py`）
-把"编码、分隔符、空白、数值格式、缺失哨兵、单位换算、重复分组、报告统计"这些**易错且可确定性复现**的部分交给脚本：
+把"编码、分隔符、空白、数值格式、缺失哨兵、单位换算、重复分组、报告统计"这些**易错且可确定性复现**的部分交给脚本（用 Skill 的绝对路径，避免 cwd 不在 Skill 根目录时找不到脚本）：
 ```
-python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdir work/cleaned
+python /skills/weekly-skill/scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdir work/cleaned
 ```
+（若 Skill 安装在其它目录，把 `/skills/weekly-skill` 换成实际的 `$SKILL_DIR`。）
 脚本只做可逆/可溯源的机械变换，不做任何填补和主观剔除。详见第 7 节。
 
 ### 步骤 4：语义核对（Agent 人工判断，脚本做不了的）
@@ -151,7 +154,7 @@ python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdi
 }
 ```
 
-若 `output_contract` 与上述字段冲突，**以题面/契约定义为准**（字段名、层级、类型都照契约）；其余可编辑产物（清洗表、报告、日志）也放到 `/app/output`。写完后用 `python scripts/validate_result.py --case /input/case.json --result /app/output/result.json` 检查 `case_id` 与契约字段是否齐全，结果落在 `validate_result.json`。**不伪造软件状态或数据**；部分结果必须写明边界。
+若 `output_contract` 与上述字段冲突，**以题面/契约定义为准**（字段名、层级、类型都照契约）；其余可编辑产物（清洗表、报告、日志）也放到 `/app/output`。写完后用 `python $SKILL_DIR/scripts/validate_result.py --case /input/case.json --result /app/output/result.json` 检查 `case_id` 与契约字段是否齐全，结果落在 `validate_result.json`。**不伪造软件状态或数据**；部分结果必须写明边界。
 
 ## 7. 脚本使用（`scripts/clean_tabular.py`）
 
@@ -179,8 +182,9 @@ python scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdi
 
 输入一个含乱码与缺失哨兵的表 `example.csv` 与 `rules.json`：
 ```bash
-python scripts/clean_tabular.py --data example.csv --rules rules.json --outdir work/cleaned
+python /skills/weekly-skill/scripts/clean_tabular.py --data example.csv --rules rules.json --outdir work/cleaned
 ```
+（路径随实际 Skill 安装目录调整，见「快速执行清单」的路径约定。）
 示意输出（**合成示例，非正式案例结果**；完整样例见 `examples/demo_case/`）：
 ```
 work/cleaned/raw_snapshot.csv         # 原始输入只读快照（字节不变）
