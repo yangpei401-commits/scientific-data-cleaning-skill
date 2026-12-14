@@ -29,4 +29,4 @@ python scripts/clean_tabular.py \
 - `consistency_check.json`
 - `summary.json`
 
-以上输出由 `clean_tabular.py v1.2.0` 从本目录 `example_input.csv` + `example_rules.json` 生成，仅作接口示意。
+以上输出由 `clean_tabular.py v1.3.0` 从本目录 `example_input.csv` + `example_rules.json` 生成，仅作接口示意。
