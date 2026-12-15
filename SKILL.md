@@ -16,8 +16,8 @@ description: 科研数据清洗与处理。用于清洗、核对和交付科研�
 3. 运行 `python $SKILL_DIR/scripts/clean_tabular.py --data <数据文件> --rules rules.json --outdir /app/work/cleaned`（脚本自动保留 `raw_snapshot.*` 与 `input_manifest.json`，不改原文件）。
 4. 逐字段复核脚本输出：编码乱码是否还原、缺失四分类是否正确、异常值只标不改、单位因子与有效位是否正确；无法由脚本判断的主观项由 Agent 写明理由并追加进变更记录。
 5. 重复记录按字典主键 + 规范化（大小写/空格/全角/单位写法）分组，明确保留哪条、依据是什么。
-6. 核对 `quality_report.md` 与 `cleaned_table.csv`；脚本会自动重读写出的表做一致性断言并生成 `consistency_check.json`。
-7. 组装 `/app/output/result.json`（必须包含 `case_id` 与 `case.json` 中 `output_contract` 的全部字段），再运行 `python $SKILL_DIR/scripts/validate_result.py --case /input/case.json --result /app/output/result.json` 自检。
+6. 核对 `quality_report.md` 与 `cleaned_table.csv`；脚本会自动重读写出的表做一致性断言并生成 `consistency_check.json`，并给出辅助分布诊断（不改值）。
+7. 运行 `python $SKILL_DIR/scripts/assemble_result.py --case /input/case.json --workdir /app/work/cleaned --outdir /app/output --extra /app/work/contract_values.json`（无契约专用字段时可省略 `--extra`）：脚本把清洗表、报告、变更记录、规则、原始快照、日志、一致性检查复制到 `/app/output`，生成 `result.json` 并调用 `validate_result.py` 自检。若报告 `contract_fill_required` 非空，把 `case.json` / 工作单要求的这些契约字段真实值写入 `contract_values.json` 后重跑；**不要留 null，也不要编造值**。
 
 **红线**：不得用均值/中位数/模型预测填补缺失或无效源值；不得从汇总表反推总体统计；不得静默改值或覆盖原始文件；不得伪造结果或把未完成说成成功。
 
@@ -131,7 +131,7 @@ python /skills/weekly-skill/scripts/clean_tabular.py --data <数据文件> --rul
 
 ## 5. 统计假设与图表选择（仅描述，不越界）
 
-若工作单要求统计/图表，按清洗后数据的实际字段类型选择：连续变量报均值±标准差（或中位数±IQR，视分布）、分类变量报 n(%)；图表按变量类型选（连续→分布/箱线/散点，分类→频数/条形）。**只基于清洗后的表格计算，不做超出汇总表范围的总体推断。**
+若工作单要求统计/图表，按清洗后数据的实际字段类型选择：连续变量报均值±标准差（或中位数±IQR，视分布）、分类变量报 n(%)；图表按变量类型选（连续→分布/箱线/散点，分类→频数/条形）。图表保存为 PNG/PDF 并在 `result.json` 中声明路径与所用字段/过滤条件；本 Skill 不负责美化排版。**只基于清洗后的表格计算，不做超出汇总表范围的总体推断。**
 
 ## 6. 输出契约（result.json）
 
@@ -154,11 +154,14 @@ python /skills/weekly-skill/scripts/clean_tabular.py --data <数据文件> --rul
 }
 ```
 
-若 `output_contract` 与上述字段冲突，**以题面/契约定义为准**（字段名、层级、类型都照契约）；其余可编辑产物（清洗表、报告、日志）也放到 `/app/output`。写完后用 `python $SKILL_DIR/scripts/validate_result.py --case /input/case.json --result /app/output/result.json` 检查 `case_id` 与契约字段是否齐全，结果落在 `validate_result.json`。**不伪造软件状态或数据**；部分结果必须写明边界。
+若 `output_contract` 与上述字段冲突，**以题面/契约定义为准**（字段名、层级、类型都照契约；`task.md` 里另列的必交文件名/字段也要覆盖）；其余可编辑产物（清洗表、报告、日志）也放到 `/app/output`。用 `assemble_result.py` 组装后，用 `python $SKILL_DIR/scripts/validate_result.py --case /input/case.json --result /app/output/result.json` 检查 `case_id` 与契约字段是否齐全，结果落在 `validate_result.json`。**不伪造软件状态或数据**；部分结果必须写明边界。
+
+**`/app/output` 交付清单（缺一不可）**：
+`result.json`、`cleaned_table.csv`、`quality_report.md`、`change_log.json`、`rules.json`、`raw_snapshot.*`、`input_manifest.json`、`consistency_check.json`、`run.log`、`validate_result.json`；若 `task.md` / 工作单还要求统计表、图表、代码或其他文件，也一并放入 `/app/output` 并在 `result.json` 中声明路径。
 
 ## 7. 脚本使用（`scripts/clean_tabular.py`）
 
-自包含（仅 Python 标准库），读 `--rules rules.json` 对数据文件做确定性清洗，产出：清洗表 `cleaned_table.csv`、原始快照 `raw_snapshot.*` 与 `input_manifest.json`（输入哈希/大小）、`change_log.json`、`rules_used.json`、`quality_report.md`、`consistency_check.json`（重读清洗表核对报告数字）、`summary.json`、`run.log`。附带 `scripts/validate_result.py` 用于检查 `result.json` 是否覆盖 `output_contract` 字段与 `case_id`。
+自包含（仅 Python 标准库），读 `--rules rules.json` 对数据文件做确定性清洗，产出：清洗表 `cleaned_table.csv`、原始快照 `raw_snapshot.*` 与 `input_manifest.json`（输入哈希/大小）、`change_log.json`、`rules_used.json`、`quality_report.md`、`consistency_check.json`（重读清洗表核对报告数字）、`summary.json`、`run.log`。附带 `scripts/assemble_result.py`（复制证据文件 + 生成 `result.json` + 契约自检）与 `scripts/validate_result.py`（检查 `result.json` 是否覆盖 `output_contract` 字段与 `case_id`）。分布诊断（3×IQR）仅作辅助记录写入 `quality_report.md` / `summary.json`，不修改任何值或 `_outlier_flag`。
 
 `rules.json` 结构（模板见 `templates/rules_config.json`；`factor` 表示「原值 × factor = 目标单位值」）：
 ```json
