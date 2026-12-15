@@ -1,0 +1,124 @@
+{
+  "case_id": "demo-example-001",
+  "status": "ok",
+  "input": {
+    "files": [
+      "example_input.csv"
+    ],
+    "sha256": {
+      "example_input.csv": "d5db3090efa99eb2c3150daa9e31d8229d4c1a38c282753f924070125291bdc4"
+    },
+    "version": "1.4.0",
+    "raw_snapshot": "raw_snapshot.csv",
+    "input_manifest": "input_manifest.json"
+  },
+  "cleaned_table": "cleaned_table.csv",
+  "results": {
+    "rows": 5,
+    "columns": 3,
+    "field_stats": [
+      {
+        "field": "sample_id",
+        "total": 5,
+        "missing": 0,
+        "missing_rate": 0.0,
+        "outliers": 0
+      },
+      {
+        "field": "Hb",
+        "total": 5,
+        "missing": 1,
+        "missing_rate": 0.2,
+        "outliers": 1
+      },
+      {
+        "field": "CRP",
+        "total": 5,
+        "missing": 2,
+        "missing_rate": 0.4,
+        "outliers": 0
+      }
+    ],
+    "distribution_check": {
+      "Hb": {
+        "n_numeric": 4,
+        "min": 25.0,
+        "max": 180.0,
+        "q1": 72.5,
+        "q3": 157.5,
+        "iqr": 85.0,
+        "lower_fence_3iqr": -182.5,
+        "upper_fence_3iqr": 412.5,
+        "extreme_rows": [],
+        "note": "auxiliary 3*IQR diagnostic only; does not modify values or _outlier_flag"
+      }
+    }
+  },
+  "quality_report": "quality_report.md",
+  "consistency_check": "consistency_check.json",
+  "changes": {
+    "count": 8,
+    "log": "change_log.json"
+  },
+  "anomalies": {
+    "missing": {
+      "sample_id": 0,
+      "Hb": 1,
+      "CRP": 2
+    },
+    "outliers": [
+      {
+        "field": "Hb",
+        "row": 3,
+        "kind": "outlier",
+        "action": "flagged",
+        "value": "25",
+        "rule": "qc_min=30, qc_max=200",
+        "reason": "value 25.0 below qc_min 30.0"
+      }
+    ],
+    "duplicates": {
+      "1": {
+        "size": 2,
+        "rows": [
+          1,
+          2
+        ],
+        "key": [
+          "s01"
+        ]
+      }
+    },
+    "unexplained": []
+  },
+  "rules": "rules.json",
+  "sources": [
+    "input_manifest.json",
+    "rules.json",
+    "change_log.json",
+    "consistency_check.json",
+    "quality_report.md",
+    "run.log"
+  ],
+  "uncertainty": "机械清洗与一致性断言已完成；涉及主观判断的异常/重复处置见 quality_report.md 与 change_log.json。未对缺失或无效源值做任何填补，未推断总体统计。",
+  "consistency": {
+    "consistent": true,
+    "file": "consistency_check.json"
+  },
+  "missing_summary": {
+    "sample_id": 0,
+    "Hb": 1,
+    "CRP": 2
+  },
+  "outlier_summary": [
+    {
+      "field": "Hb",
+      "row": 3,
+      "kind": "outlier",
+      "action": "flagged",
+      "value": "25",
+      "rule": "qc_min=30, qc_max=200",
+      "reason": "value 25.0 below qc_min 30.0"
+    }
+  ]
+}
