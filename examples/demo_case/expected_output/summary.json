@@ -11,6 +11,55 @@
   "duplicate_rows": 2,
   "consistent": true,
   "raw_snapshot": "raw_snapshot.csv",
+  "field_stats": [
+    {
+      "field": "sample_id",
+      "total": 5,
+      "missing": 0,
+      "missing_rate": 0.0,
+      "outliers": 0
+    },
+    {
+      "field": "Hb",
+      "total": 5,
+      "missing": 1,
+      "missing_rate": 0.2,
+      "outliers": 1
+    },
+    {
+      "field": "CRP",
+      "total": 5,
+      "missing": 2,
+      "missing_rate": 0.4,
+      "outliers": 0
+    }
+  ],
+  "duplicate_group_details": {
+    "1": {
+      "size": 2,
+      "rows": [
+        1,
+        2
+      ],
+      "key": [
+        "s01"
+      ]
+    }
+  },
+  "distribution_check": {
+    "Hb": {
+      "n_numeric": 4,
+      "min": 25.0,
+      "max": 180.0,
+      "q1": 72.5,
+      "q3": 157.5,
+      "iqr": 85.0,
+      "lower_fence_3iqr": -182.5,
+      "upper_fence_3iqr": 412.5,
+      "extreme_rows": [],
+      "note": "auxiliary 3*IQR diagnostic only; does not modify values or _outlier_flag"
+    }
+  },
   "cleaned_table": "cleaned_table.csv",
   "quality_report": "quality_report.md",
   "change_log": "change_log.json",
