@@ -36,7 +36,7 @@ import sys
 import unicodedata
 from datetime import datetime, timezone
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 SEED = 20261214
 
 # --------------------------------------------------------------------------
@@ -367,6 +367,63 @@ def resolve_field(header: list[str], fspec: dict) -> int | None:
 
 
 # --------------------------------------------------------------------------
+# Auxiliary distribution diagnostics (descriptive only; never changes values)
+# --------------------------------------------------------------------------
+
+def _median(values: list[float]) -> float:
+    s = sorted(values)
+    n = len(s)
+    mid = n // 2
+    if n % 2:
+        return s[mid]
+    return (s[mid - 1] + s[mid]) / 2.0
+
+
+def distribution_diagnostics(cleaned: list[list[str]], header: list[str], field_idx: dict,
+                             sentinels: dict) -> dict:
+    """Tukey-style 3*IQR fences on the cleaned numeric values.
+
+    Reported for methodology transparency only: it does NOT alter values and
+    does NOT change `_outlier_flag` (QC bounds remain authoritative).
+    """
+    out = {}
+    for ci, fspec in field_idx.items():
+        vals = []
+        for ri, row in enumerate(cleaned):
+            if ci >= len(row):
+                continue
+            cell = row[ci]
+            if classify_missing(cell, sentinels):
+                continue
+            num = _parse_number(cell)
+            if num is not None:
+                vals.append((ri + 1, num))
+        if len(vals) < 4:
+            continue
+        nums = [v for _, v in vals]
+        s = sorted(nums)
+        mid = len(s) // 2
+        lower = s[:mid]
+        upper = s[mid:] if len(s) % 2 == 0 else s[mid + 1:]
+        if not lower or not upper:
+            continue
+        q1, q3 = _median(lower), _median(upper)
+        iqr = q3 - q1
+        if iqr <= 0:
+            continue
+        lf, uf = q1 - 3 * iqr, q3 + 3 * iqr
+        extremes = [{"row": r, "value": v} for r, v in vals if v < lf or v > uf]
+        out[header[ci]] = {
+            "n_numeric": len(nums), "min": min(nums), "max": max(nums),
+            "q1": round(q1, 6), "q3": round(q3, 6), "iqr": round(iqr, 6),
+            "lower_fence_3iqr": round(lf, 6), "upper_fence_3iqr": round(uf, 6),
+            "extreme_rows": extremes,
+            "note": "auxiliary 3*IQR diagnostic only; does not modify values or _outlier_flag",
+        }
+    return out
+
+
+# --------------------------------------------------------------------------
 # Consistency check: re-read the written table and compare with report counts
 # --------------------------------------------------------------------------
 
@@ -633,6 +690,9 @@ def main() -> int:
     if not consistency.get("consistent"):
         log.warning("consistency check FAILED: %s", consistency)
 
+    # 7c) auxiliary distribution diagnostics (transparency only; never alters values)
+    distribution = distribution_diagnostics(cleaned, header, field_idx, sentinels)
+
     # 8) quality report (generated from the table, consistent by construction)
     md = ["# 数据质量报告", "",
           f"- 输入：`{os.path.basename(args.data)}`（SHA-256 `{raw_sha}`）",
@@ -649,6 +709,13 @@ def main() -> int:
         md += ["", "## 重复记录组", "", "| 组 | 大小 | 行 | 键 |", "|-|-|-|-|"]
         for g, info in sorted(dup_groups.items(), key=lambda x: int(x[0])):
             md.append(f"| {g} | {info['size']} | {', '.join(map(str, info['rows']))} | {info['key']} |")
+    if distribution:
+        md += ["", "## 分布诊断（辅助，不改值）", "",
+               "| 字段 | n(数值) | 最小 | 最大 | Q1 | Q3 | IQR | 3×IQR 外极值行 |", "|-|-|-|-|-|-|-|-|"]
+        for fld, d in distribution.items():
+            er = ", ".join(str(e["row"]) for e in d["extreme_rows"]) or "无"
+            md.append(f"| {fld} | {d['n_numeric']} | {d['min']} | {d['max']} | {d['q1']} | {d['q3']} | {d['iqr']} | {er} |")
+        md += ["", "注：分布诊断仅为辅助方法学记录，不修改任何数值，也不覆盖 QC 上下限的 `_outlier_flag`。"]
     md += ["", "## 动作与影响", "",
            f"- 编码/乱码修复：{n_moji} 处",
            f"- 单位转换：{n_conv} 处",
@@ -673,6 +740,9 @@ def main() -> int:
                "duplicate_groups": len(dup_groups), "duplicate_rows": n_dup_rows,
                "consistent": bool(consistency.get("consistent")),
                "raw_snapshot": rs_name,
+               "field_stats": field_stats,
+               "duplicate_group_details": dup_groups,
+               "distribution_check": distribution,
                "cleaned_table": "cleaned_table.csv", "quality_report": "quality_report.md",
                "change_log": "change_log.json", "consistency_check": "consistency_check.json"}
     json.dump(summary, open(os.path.join(args.outdir, "summary.json"), "w", encoding="utf-8"),
