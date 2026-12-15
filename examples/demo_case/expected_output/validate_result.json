@@ -1,0 +1,18 @@
+{
+  "case": "examples/demo_case/example_case.json",
+  "result": "C:\\Users\\13342\\.bohrium\\desktop\\prod\\sessions\\d993c23e-8f7d-472a-91cc-2e8caf0e8ba0\\submission\\examples\\demo_case\\expected_output\\result.json",
+  "ok": true,
+  "missing_fields": [],
+  "warnings": [],
+  "checked_fields": [
+    "cleaned_table",
+    "missing_summary",
+    "outlier_summary",
+    "quality_report"
+  ],
+  "case_id": {
+    "expected": "demo-example-001",
+    "actual": "demo-example-001",
+    "ok": true
+  }
+}
