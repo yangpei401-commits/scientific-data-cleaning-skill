@@ -1,0 +1,10 @@
+{
+  "input_file": "example_input.csv",
+  "input_bytes": 91,
+  "input_sha256": "d5db3090efa99eb2c3150daa9e31d8229d4c1a38c282753f924070125291bdc4",
+  "raw_snapshot": "raw_snapshot.csv",
+  "rules_file": "example_rules.json",
+  "rules_sha256": "f7d2aa15aac3abb070c2f5b694523da8c667de4d732b98a05f75852e612bd324",
+  "script_version": "1.4.0",
+  "seed": 20261214
+}
