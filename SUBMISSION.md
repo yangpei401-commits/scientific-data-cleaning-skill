@@ -13,7 +13,8 @@
 本作品是一个可直接安装的 Skill，核心文件：
 
 - `SKILL.md`：Skill 本体（合法 `name`/`description` frontmatter），含顶部「快速执行清单」、硬性原则、五类处理规则、输出契约（`result.json` 结构）、异常与边界。
-- `scripts/clean_tabular.py`：自包含（仅 Python 标准库）的确定性清洗脚本，负责易错且可机械复现的部分——编码探测与通用乱码修复（表头与单元格）、分隔符探测、缺失哨兵分类、异常标记、单位换算、重复分组、字段级质量报告生成，并写原始快照与 SHA-256 清单、重读清洗表做一致性断言（`consistency_check.json`）。
+- `scripts/clean_tabular.py`：自包含（仅 Python 标准库）的确定性清洗脚本，负责易错且可机械复现的部分——编码探测与通用乱码修复（表头与单元格）、安全表格形态解析（CSV/TSV/分号/竖线/Markdown 管道表）、缺失哨兵分类、异常标记、单位换算、重复分组、字段级质量报告生成，并写原始快照与 SHA-256 清单、重读清洗表做一致性断言（`consistency_check.json`）与辅助 3×IQR 分布诊断（仅记录、不改值）。
+- `scripts/assemble_result.py`：把清洗表、报告、变更记录、规则、原始快照、日志与 `result.json` 一并整理到 `/app/output`，自动按 `case.json` 的 `output_contract` 覆盖字段并调用 `validate_result.py`；无法自动推断的契约字段会明确列出，要求用 `--extra` 填入真实值，不留 null、不编造。
 - `scripts/validate_result.py`：检查 `result.json` 是否包含 `case_id` 与 `case.json` 中 `output_contract` 的全部字段，缺失即报错。
 - `templates/rules_config.json`：可外置的字段级规则配置模板（字段语义、单位、QC 上下限、缺失哨兵、主键、规范化规则）。
 - `templates/quality_report.md`：数据质量报告模板，用于记录脚本之外的人工语义判断。
@@ -31,7 +32,7 @@
 2. **效率增益**：把编码/乱码、分隔符、缺失哨兵、单位换算、重复分组、报告统计这些机械步骤交给确定性脚本，Agent 只需做语义判断，减少返工与逐格手工改表的轮次。
 3. **增益可验证**：脚本对相同输入 + 相同规则 + 相同版本输出一致（固定种子、稳定排序），`run.log` 记录输入 SHA-256、脚本版本、种子与耗时，可复跑、可逐字段核对；`quality_report.md` 内的每个数字由清洗表程序化统计得到，并由 `consistency_check.json` 重读清洗表逐项断言一致；`validate_result.py` 对 `output_contract` 字段覆盖做机械检查。
 
-`examples/demo_case/` 给出合成示意（非正式案例结果）：同一份含缺失哨兵、`-999`、近似重复、乱码与单位换算的输入下，脚本只标记不填补、只标记异常不改值、保留原始值与换算值并存，并输出 `consistent: true` 的一致性断言。
+`examples/demo_case/` 给出合成示意（非正式案例结果）：同一份含缺失哨兵、`-999`、近似重复、乱码与单位换算的输入下，脚本只标记不填补、只标记异常不改值、保留原始值与换算值并存，并输出 `consistent: true` 的一致性断言与 `validate_result.json` 通过；`examples/demo_case/baseline_comparison.md` 逐项对照了通用基线做法的典型错误（明确标注为合成 demo、非正式 benchmark）。
 
 适用范围：已发表汇总表/转录表的清洗（含编码/存储故障、数据字典、每指标单位/QC 规则、清洗工作单）。不适用：原始实验数据的统计建模与假设检验、出版级图表美化、数据库运维、实验方案设计、论文写作。
 
