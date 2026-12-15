@@ -1,0 +1,1 @@
+2026-12-16 07:27:02,576 INFO input=examples/demo_case/example_input.csv sha256=d5db3090efa99eb2 rows=5 cols=3 changes=8 missing=3 outliers=1 dup_groups=1 consistent=True version=1.4.0 seed=20261214 elapsed=0.01s
