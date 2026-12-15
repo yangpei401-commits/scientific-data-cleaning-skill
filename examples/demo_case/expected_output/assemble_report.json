@@ -1,0 +1,24 @@
+{
+  "result": "C:\\Users\\13342\\.bohrium\\desktop\\prod\\sessions\\d993c23e-8f7d-472a-91cc-2e8caf0e8ba0\\submission\\examples\\demo_case\\expected_output\\result.json",
+  "copied_files": [
+    "cleaned_table.csv",
+    "quality_report.md",
+    "change_log.json",
+    "consistency_check.json",
+    "summary.json",
+    "input_manifest.json",
+    "rules_used.json",
+    "run.log",
+    "raw_snapshot.csv",
+    "rules.json"
+  ],
+  "contract_fields": [
+    "cleaned_table",
+    "missing_summary",
+    "outlier_summary",
+    "quality_report"
+  ],
+  "contract_fill_required": [],
+  "validate_exit": 0,
+  "note": "contract_fill_required 非空时，用 --extra <json> 提供这些字段的真实值后重新运行；不要留 null。"
+}
