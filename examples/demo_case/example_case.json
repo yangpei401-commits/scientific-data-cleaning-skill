@@ -1,0 +1,10 @@
+{
+  "case_id": "demo-example-001",
+  "note": "Synthetic demonstration case (not an official test case).",
+  "output_contract": {
+    "cleaned_table": "清洗后 CSV 的相对路径",
+    "missing_summary": "字段级缺失计数",
+    "outlier_summary": "异常标记与理由列表",
+    "quality_report": "字段级数据质量报告路径"
+  }
+}
