@@ -1,0 +1,37 @@
+{
+  "_comment": "Example figure spec. Save as figure_spec.json and run scripts/export_figures.py --spec figure_spec.json --workdir /app/work/cleaned --outdir /app/work/figures, then check_figure_files.py.",
+  "figures": [
+    {
+      "id": "fig_hb",
+      "kind": "bar",
+      "data": "cleaned_table.csv",
+      "x": "sample_id",
+      "y": "Hb_g/dL",
+      "title": "Hemoglobin by sample",
+      "xlabel": "Sample ID",
+      "ylabel": "Hemoglobin (g/dL)",
+      "caption": "Synthetic demo: cleaned hemoglobin values; samples with missing values are not imputed and are excluded from the plot.",
+      "source_note": "Source: cleaned_table.csv; derived from demo input. No imputation.",
+      "panel_label": "A",
+      "width_mm": 89,
+      "dpi": 300,
+      "formats": ["png", "pdf", "svg"],
+      "palette": "okabe_ito"
+    },
+    {
+      "id": "fig_crp",
+      "kind": "scatter",
+      "data": "cleaned_table.csv",
+      "x": "sample_id",
+      "y": "CRP_mg/dL",
+      "title": "CRP by sample",
+      "xlabel": "Sample ID",
+      "ylabel": "CRP (mg/dL)",
+      "caption": "Synthetic demo: cleaned CRP values with missing values excluded.",
+      "source_note": "Source: cleaned_table.csv; no imputation.",
+      "width_mm": 89,
+      "dpi": 300,
+      "formats": ["png", "pdf", "svg"]
+    }
+  ]
+}
