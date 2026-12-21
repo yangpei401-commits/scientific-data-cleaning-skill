@@ -5,6 +5,7 @@
     "kind": "unit_convert",
     "before": "120",
     "after": "12.0",
+    "value_unrounded": "12.0",
     "rule": "factor 0.1 -> g/dL",
     "reason": "unit normalisation"
   },
@@ -14,6 +15,7 @@
     "kind": "unit_convert",
     "before": "5.2 mg/L",
     "after": "0.52",
+    "value_unrounded": "0.52",
     "rule": "factor 0.1 -> mg/dL",
     "reason": "unit normalisation"
   },
@@ -23,6 +25,7 @@
     "kind": "unit_convert",
     "before": "135",
     "after": "13.5",
+    "value_unrounded": "13.5",
     "rule": "factor 0.1 -> g/dL",
     "reason": "unit normalisation"
   },
@@ -32,6 +35,7 @@
     "kind": "unit_convert",
     "before": "6.1 mg/L",
     "after": "0.61",
+    "value_unrounded": "0.61",
     "rule": "factor 0.1 -> mg/dL",
     "reason": "unit normalisation"
   },
@@ -50,6 +54,7 @@
     "kind": "unit_convert",
     "before": "25",
     "after": "2.5",
+    "value_unrounded": "2.5",
     "rule": "factor 0.1 -> g/dL",
     "reason": "unit normalisation"
   },
@@ -68,6 +73,7 @@
     "kind": "unit_convert",
     "before": "180",
     "after": "18.0",
+    "value_unrounded": "18.0",
     "rule": "factor 0.1 -> g/dL",
     "reason": "unit normalisation"
   }
