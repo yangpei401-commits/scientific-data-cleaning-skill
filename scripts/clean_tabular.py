@@ -36,9 +36,9 @@ import sys
 import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 SEED = 20261214
 
 # --------------------------------------------------------------------------
@@ -190,13 +190,27 @@ def _to_float(value):
 
 def _parse_number(s: str):
     """Parse a numeric cell. Accepts thousands commas and a trailing unit,
-    e.g. '1,234.5' or '120 g/L'. Returns float or None."""
+    e.g. '1,234.5' or '120 g/L'. Returns float or None.
+
+    Non-single values are deliberately NOT parsed: ranges ('10-20'), summaries
+    ('5.2 ± 0.4'), and censored comparisons ('<LOD', '>100') return None so
+    they are never mistaken for a single measurement.
+    """
     if s is None:
         return None
     t = str(s).strip()
     if not t:
         return None
-    compact = t.replace(",", "").replace(" ", "")
+    if "±" in t or "+/-" in t or re.search(r"\d\s*[-–—~]\s*\d", t):
+        return None
+    if t[0] in "<>≤≥":
+        return None
+    compact = t.replace(" ", "")
+    # comma-decimal (e.g. 5,2) vs thousands separator (e.g. 1,234.5)
+    if re.fullmatch(r"[+-]?\d+,\d{1,2}", compact) and "." not in compact:
+        compact = compact.replace(",", ".")
+    else:
+        compact = compact.replace(",", "")
     try:
         return float(compact)
     except ValueError:
@@ -355,6 +369,15 @@ def _parse_date(value: str, fspec: dict) -> tuple[str | None, str | None]:
     t = normalize_text(value)
     if not t:
         return None, None
+    # Excel serial date (1900 date system)
+    if re.fullmatch(r"\d+(?:\.\d+)?", t):
+        try:
+            serial = float(t)
+            if 1 <= serial <= 2958465:
+                dt = datetime(1899, 12, 30) + timedelta(days=serial)
+                return dt.isoformat(), None
+        except ValueError:
+            pass
     fmts = fspec.get("date_formats") or [
         "%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%d/%m/%Y", "%m/%d/%Y",
         "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S",
@@ -512,6 +535,28 @@ def _apply_skip_and_header_rows(rows: list[list[str]], rules: dict, meta: dict):
 def read_table(path: str, rules: dict) -> tuple[list[str], list[list[str]], dict]:
     ext = os.path.splitext(path)[1].lower()
     meta = {"encoding": "xlsx", "delimiter": "xlsx"}
+    if ext == ".json":
+        try:
+            obj = json.load(open(path, encoding="utf-8"))
+            if isinstance(obj, dict):
+                for k in ("data", "rows", "records", "fields", "items"):
+                    if isinstance(obj.get(k), list):
+                        obj = obj[k]
+                        break
+            if isinstance(obj, list) and obj and isinstance(obj[0], dict):
+                header = []
+                for item in obj:
+                    for k in item:
+                        if k not in header:
+                            header.append(str(k))
+                rows = [[str(item.get(h, "")) if item.get(h) is not None else "" for h in header]
+                        for item in obj]
+                return _apply_skip_and_header_rows(rows, rules, {"encoding": "json", "delimiter": "json"})
+            meta["error"] = "json_not_tabular_list_of_objects"
+            return [], [], meta
+        except Exception as exc:  # noqa: BLE001
+            meta["error"] = f"json_read_error: {exc}"
+            return [], [], meta
     if ext in (".xlsx", ".xlsm"):
         try:
             rows = _read_xlsx_rows(path, rules.get("sheet", rules.get("sheet_name")))
@@ -701,6 +746,87 @@ def verify_consistency(out_path: str, header: list[str], n_rows: int, sentinels:
     return checks
 
 
+def encoding_report(data: bytes, chosen: str) -> dict:
+    """Report readability scores for candidate encodings (audit only)."""
+    candidates = []
+    for enc in ["utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be",
+                "gb18030", "big5", "windows-1252", "latin-1"]:
+        try:
+            text = data.decode(enc)
+            candidates.append({"encoding": enc, "score": round(_score(text), 4),
+                               "chars": len(text), "ok": True})
+        except (UnicodeDecodeError, LookupError):
+            candidates.append({"encoding": enc, "score": 0.0, "chars": 0, "ok": False})
+    return {"chosen": chosen, "candidates": candidates}
+
+
+def validate_rules(rules: dict) -> dict:
+    errors, warnings = [], []
+    if not isinstance(rules, dict):
+        return {"valid": False, "errors": ["rules.json must be a JSON object"], "warnings": []}
+    fields = rules.get("fields")
+    if not isinstance(fields, list):
+        errors.append("rules.fields must be a list")
+        fields = []
+    allowed_missing = {"not_measured", "below_lod", "missing_entry"}
+    if "missing_types" in rules:
+        if not isinstance(rules["missing_types"], dict):
+            errors.append("missing_types must be an object")
+        else:
+            for k, v in rules["missing_types"].items():
+                if v not in allowed_missing:
+                    errors.append(f"missing_types[{k!r}]={v!r} not in {sorted(allowed_missing)}")
+    for i, f in enumerate(fields):
+        if not isinstance(f, dict):
+            errors.append(f"fields[{i}] must be an object")
+            continue
+        name = f.get("name")
+        if not isinstance(name, str) or not name.strip():
+            errors.append(f"fields[{i}].name missing/empty")
+        for k in ("factor", "conversion_factor", "qc_min", "qc_max", "min", "max"):
+            if k in f and f[k] not in (None, ""):
+                if _to_float(f[k]) is None:
+                    errors.append(f"fields[{i}].{k} is not numeric: {f[k]!r}")
+        if "sig_figs" in f and f["sig_figs"] not in (None, ""):
+            try:
+                if int(f["sig_figs"]) < 1:
+                    errors.append(f"fields[{i}].sig_figs must be >= 1")
+            except (TypeError, ValueError):
+                errors.append(f"fields[{i}].sig_figs is not an integer")
+        if "missing_types" in f:
+            if not isinstance(f["missing_types"], dict):
+                errors.append(f"fields[{i}].missing_types must be an object")
+            else:
+                for k, v in f["missing_types"].items():
+                    if v not in allowed_missing:
+                        errors.append(f"fields[{i}].missing_types[{k!r}]={v!r} invalid")
+        if "type" in f and str(f["type"]).lower() not in (
+                "string", "number", "integer", "float", "date", "datetime", "date_time", "boolean"):
+            errors.append(f"fields[{i}].type unsupported: {f['type']!r}")
+        if "alias" in f and not isinstance(f["alias"], (list, str)):
+            errors.append(f"fields[{i}].alias must be a list or string")
+        known = {"name", "alias", "unit", "to_unit", "target_unit", "factor", "conversion_factor",
+                 "qc_min", "qc_max", "min", "max", "valid_min", "valid_max", "nonnegative",
+                 "sig_figs", "type", "parse_date", "date_formats", "source_timezone",
+                 "to_timezone", "timezone", "missing_types", "description"}
+        for k in f:
+            if k not in known:
+                warnings.append(f"fields[{i}] has unknown key {k!r}")
+    for k in ("header_rows", "header_row", "skip_footer_rows"):
+        if k in rules and rules[k] not in (None, ""):
+            try:
+                if int(rules[k]) < 0:
+                    errors.append(f"{k} must be >= 0")
+            except (TypeError, ValueError):
+                errors.append(f"{k} is not an integer")
+    if "skip_rows" in rules and not isinstance(rules["skip_rows"], (int, list)):
+        errors.append("skip_rows must be an integer or list")
+    if "dedup_keys" in rules and not isinstance(rules["dedup_keys"], list):
+        errors.append("dedup_keys must be a list")
+    return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings,
+            "field_count": len(fields)}
+
+
 # --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
@@ -739,10 +865,23 @@ def main() -> int:
               ensure_ascii=False, indent=2)
 
     rules = json.load(open(args.rules, encoding="utf-8"))
+    rules_val = validate_rules(rules)
+    json.dump(rules_val, open(os.path.join(args.outdir, "rules_validation.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=2)
+    if not rules_val.get("valid"):
+        log.error("rules validation failed: %s", rules_val.get("errors"))
+        print(json.dumps({"status": "invalid_rules", "rules_validation": rules_val},
+                         ensure_ascii=False, indent=2))
+        return 1
     sentinels = dict(DEFAULT_SENTINELS)
     sentinels.update(rules.get("missing_types", {}))
 
     header, body, meta = read_table(args.data, rules)
+    if meta.get("encoding") not in (None, "xlsx", "json"):
+        enc_rep = encoding_report(raw_bytes, meta.get("encoding"))
+        meta["encoding_scores"] = enc_rep.get("candidates")
+        json.dump(enc_rep, open(os.path.join(args.outdir, "encoding_report.json"), "w", encoding="utf-8"),
+                  ensure_ascii=False, indent=2)
     if not header:
         report = {"status": "empty_or_unreadable", "encoding": meta.get("encoding"),
                   "delimiter": meta.get("delimiter"), "rows": 0, "columns": 0,
@@ -754,10 +893,24 @@ def main() -> int:
         return 0
 
     field_idx = {}
+    field_warnings = []
     for fspec in rules.get("fields", []):
         i = resolve_field(header, fspec)
+        matches = [j for j in range(len(header)) if resolve_field([header[j]], fspec) == 0]
+        if len(matches) > 1:
+            field_warnings.append({
+                "field": fspec.get("name"), "chosen": i,
+                "matches": [{"column_index": j + 1, "header": header[j]} for j in matches],
+                "warning": "ambiguous field match; verify chosen column against dictionary",
+            })
+            log.warning("ambiguous field match for %s: %s", fspec.get("name"), matches)
         if i is not None:
             field_idx[i] = fspec
+    field_sentinels = {}
+    for ci, fspec in field_idx.items():
+        fs = dict(sentinels)
+        fs.update(fspec.get("missing_types", {}) or {})
+        field_sentinels[ci] = fs
 
     changes = []
     for hc in meta.get("header_changes", []):
@@ -822,16 +975,16 @@ def main() -> int:
                 row[ci] = fixed
             row[ci] = normalize_text(row[ci])
 
-        # 2) missing classification (per cell)
+        # 2) missing classification (per cell; field-level sentinels override global)
         for ci in range(n_headers):
-            mt = classify_missing(row[ci], sentinels)
+            mt = classify_missing(row[ci], field_sentinels.get(ci, sentinels))
             if mt:
                 missing_by_field[header[ci]] += 1
                 missing_parts.append(f"{header[ci]}:{mt}")
 
         # 3) outlier flagging (skip missing cells)
         for ci, fspec in field_idx.items():
-            mt = classify_missing(row[ci], sentinels)
+            mt = classify_missing(row[ci], field_sentinels.get(ci, sentinels))
             if mt:
                 continue
             flag, reason = flag_outlier(row[ci], fspec)
@@ -849,7 +1002,7 @@ def main() -> int:
         # 4) unit conversion (skip missing / non-numeric)
         conv_values = []
         for (ci, new_col, factor, fspec) in conv_cols:
-            mt = classify_missing(row[ci], sentinels)
+            mt = classify_missing(row[ci], field_sentinels.get(ci, sentinels))
             if mt:
                 conv_values.append("")  # missing stays missing
                 continue
@@ -877,7 +1030,7 @@ def main() -> int:
         # 4b) date/datetime normalisation (preserve raw; add _iso column)
         date_values = []
         for (ci, new_col, fspec) in date_cols:
-            mt = classify_missing(row[ci], sentinels)
+            mt = classify_missing(row[ci], field_sentinels.get(ci, sentinels))
             if mt:
                 date_values.append("")
                 continue
@@ -1008,6 +1161,11 @@ def main() -> int:
         md += ["", "## 规则告警（未改值）", ""]
         for w in unit_warnings:
             md.append(f"- `{w['field']}`：{w['warning']}")
+    if field_warnings:
+        md += ["", "## 字段匹配告警（需人工核对）", ""]
+        for w in field_warnings:
+            cols = ", ".join(f"{m['column_index']}:{m['header']}" for m in w["matches"])
+            md.append(f"- `{w['field']}` 匹配到多列（{cols}），脚本选用第 {w['chosen'] + 1} 列；请对照数据字典确认。")
     md += [
            "", "## 一致性声明", "",
            ("经 `consistency_check.json` 重读清洗表逐项断言：本报告所有数字与 `cleaned_table.csv` 一致（已通过）。"
@@ -1035,6 +1193,9 @@ def main() -> int:
                "date_converted": n_date_convert, "date_invalid": n_date_invalid,
                "rounded_with_sig_figs": n_sig_rounded,
                "unit_warnings": unit_warnings,
+               "field_warnings": field_warnings,
+               "encoding_scores": meta.get("encoding_scores"),
+               "rules_valid": True,
                "headers": header,
                "cleaned_table": "cleaned_table.csv", "quality_report": "quality_report.md",
                "change_log": "change_log.json", "consistency_check": "consistency_check.json"}
