@@ -40,11 +40,17 @@ python $SKILL_DIR/scripts/check_figure_files.py --figures-dir /app/work/figures 
 - JPEG 签名 + SOF 像素尺寸 + JFIF DPI（如使用）；
 - PDF `%PDF-` 头、`%%EOF` 尾、MediaBox 尺寸；
 - SVG `<svg>` 根元素与 viewBox / 宽高；
+- PNG 物理宽度与 manifest `width_mm` 偏差 >20% 判错、>5% 警告；JPEG 缺 DPI 也判错；
+- PDF 检查 `FontFile` 嵌入标记（缺失 warning）与 `/Subtype /Image` 栅格对象数量（warning）；SVG 检查外部 http(s) 引用与 `<script>`（error）；
+- 源数据 CSV sha256 与 manifest 比对；`figure_manifest` 状态为 `partial/failed` 时直接失败；
+- manifest 记录输入表 `data_sha256`、字体族、matplotlib 版本与 `font_warnings`（中文字体缺失警告）；
 - 输出 `figure_check.json`，`status=ok|failed`，有错误时退出码非零。
 
 ## 5. 常见问题
 
 - 图中数值与清洗表不一致：检查 spec 引用的列名是否用了换算后列（`Hb_g/dL`）而不是原始列（`Hb`），并核对 `source_data`。
 - 没有 matplotlib：`export_figures.py` 会写出 `status=blocked_missing_dependency` 并退出 2，不伪造图；在 `result.json.uncertainty` 写明限制，并告知工作单要求未完成。
+- 中文标签缺字：matplotlib 找不到 CJK 字体会在 `figure_manifest.json` 记录 `font_warnings`；安装/指定 CJK 字体（Noto Sans CJK SC、Source Han Sans、Microsoft YaHei、SimHei 等）后重导出，不要用截图替代。
+- 物理宽度偏差：`bbox_inches=tight` 裁边会使实际 PNG 宽度略小于声明值；`check_figure_files.py` 对 >5% 警告、>20% 报错，按 `physical_mm` 调整 spec。
 - PNG DPI 丢失：不要手工另存或截图；必须由脚本以 `dpi=300/600` 重新导出。
 - 提交包只收文本文件：PNG/PDF 为运行期产物（`/app/output/figures/`），不要把二进制图塞进 Skill 提交目录；SVG 为文本可作示例但需与 check 结果一致。
