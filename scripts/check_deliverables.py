@@ -30,7 +30,8 @@ REQUIRED = ["result.json", "cleaned_table.csv", "quality_report.md", "change_log
             "rules.json", "input_manifest.json", "consistency_check.json", "run.log",
             "validate_result.json"]
 JSON_FILES = ["result.json", "change_log.json", "rules.json", "input_manifest.json",
-              "consistency_check.json", "validate_result.json", "summary.json"]
+              "consistency_check.json", "validate_result.json", "summary.json",
+              "rules_validation.json", "encoding_report.json"]
 SECRET_PATTERNS = [
     re.compile(r"\basp_[A-Za-z0-9]{16,}"),
     re.compile(r"\bghp_[A-Za-z0-9]{20,}"),
@@ -50,8 +51,9 @@ def main() -> int:
     outdir = os.path.abspath(args.outdir)
     report = {"version": VERSION, "outdir": outdir, "status": "ok", "errors": [], "warnings": [],
               "files_present": {}, "json_parse": {}, "utf8": {}, "credentials": [],
+              "absolute_path_warnings": [], "output_manifest": None,
               "result_validation": None, "consistency_check": None, "figure_check": None,
-              "skill_resource_check": None}
+              "skill_resource_check": None, "skill_manifest_check": None}
 
     # 1) required files and raw snapshot
     for name in REQUIRED:
@@ -84,6 +86,8 @@ def main() -> int:
                     if pat.search(text):
                         report["credentials"].append(rel)
                         break
+                if re.search(r"(?:[A-Za-z]:\\{1,2}Users\\{1,2}|/Users/|/home/)", text):
+                    report["absolute_path_warnings"].append(rel)
             elif name.lower().endswith((".png", ".jpg", ".jpeg", ".pdf")):
                 report["utf8"][rel] = "binary-artifact"  # runtime artifacts allowed
     if report["credentials"]:
@@ -134,13 +138,16 @@ def main() -> int:
         json.dump(fc, open(os.path.join(fig_dir, "figure_check.json"), "w", encoding="utf-8"),
                   ensure_ascii=False, indent=2)
 
-    # 6) optional Skill resource limits
+    # 6) optional Skill resource limits + skill_manifest hash verification
     if args.skill_dir:
         files = []
         for root, _, names in os.walk(args.skill_dir):
+            if "__pycache__" in root:
+                continue
             for n in names:
-                if n.endswith((".py", ".md", ".json", ".txt", ".csv", ".tsv", ".svg", ".yaml", ".yml")):
+                if n.endswith((".py", ".md", ".json", ".txt", ".csv", ".tsv", ".svg", ".yaml", ".yml", "")):
                     files.append(os.path.join(root, n))
+        files = [f for f in files if os.path.isfile(f)]
         total = sum(os.path.getsize(f) for f in files)
         max_sz = max((os.path.getsize(f) for f in files), default=0)
         ok = len(files) <= 50 and max_sz <= 500 * 1024 and total <= 2 * 1024 * 1024
@@ -148,6 +155,52 @@ def main() -> int:
                                           "max_bytes": max_sz, "ok": ok}
         if not ok:
             report["errors"].append(f"Skill resource limits exceeded: {len(files)} files, {total} bytes, max {max_sz}")
+        sm_path = os.path.join(args.skill_dir, "skill_manifest.json")
+        if os.path.isfile(sm_path):
+            try:
+                sm = json.load(open(sm_path, encoding="utf-8"))
+                mismatches, missing = [], []
+                for rec in sm.get("files", []):
+                    fp = os.path.join(args.skill_dir, rec.get("path", ""))
+                    if not os.path.isfile(fp):
+                        missing.append(rec.get("path"))
+                        continue
+                    import hashlib
+                    h = hashlib.sha256(open(fp, "rb").read()).hexdigest()
+                    if h != rec.get("sha256"):
+                        mismatches.append(rec.get("path"))
+                report["skill_manifest_check"] = {"files": len(sm.get("files", [])),
+                                                  "missing": missing, "mismatches": mismatches}
+                if missing or mismatches:
+                    report["warnings"].append(
+                        "skill_manifest.json is stale: missing=" + str(missing[:5]) +
+                        " mismatches=" + str(mismatches[:5]))
+            except Exception as e:  # noqa: BLE001
+                report["warnings"].append(f"cannot verify skill_manifest.json: {e}")
+
+    # 7) output manifest (sha256 of every file in outdir except itself)
+    manifest_entries = []
+    for root, _, names in os.walk(outdir):
+        for n in sorted(names):
+            full = os.path.join(root, n)
+            rel = os.path.relpath(full, outdir).replace("\\", "/")
+            if rel in ("output_manifest.json", "deliverables_check.json"):
+                continue
+            data = open(full, "rb").read()
+            import hashlib
+            manifest_entries.append({"path": rel, "bytes": len(data),
+                                     "sha256": hashlib.sha256(data).hexdigest()})
+    manifest_entries.sort(key=lambda x: x["path"])
+    om = {"version": "1.0.0", "files": manifest_entries,
+          "file_count": len(manifest_entries),
+          "total_bytes": sum(e["bytes"] for e in manifest_entries),
+          "note": "sha256 manifest of all files in this output directory (excluding output_manifest.json itself)"}
+    json.dump(om, open(os.path.join(outdir, "output_manifest.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=2)
+    report["output_manifest"] = "output_manifest.json"
+    if report["absolute_path_warnings"]:
+        report["warnings"].append("files containing local absolute paths: " +
+                                  ", ".join(sorted(set(report["absolute_path_warnings"]))))
 
     report["status"] = "ok" if not report["errors"] else "failed"
     out = args.out or os.path.join(outdir, "deliverables_check.json")
