@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.6.0 (2026-12-21)
+
+- 新增 `run_case.py` 总编排、`extract_pdf_tables.py`（PDF 表格提取/降级）、`apply_actions.py`（显式动作审计）、`repro_check.py`（实际输入复跑哈希）。
+- `clean_tabular.py` v1.6.0：字段级缺失哨兵、规则结构校验（`rules_validation.json`）、编码候选分数（`encoding_report.json`）、JSON 对象列表、Excel 序列日期、范围/±/比较符不当单值、小数逗号兼容、字段匹配歧义告警。
+- `validate_result.py` 支持嵌套 JSON Schema 的 `properties/required` 类型检查；`check_deliverables.py` 生成 `output_manifest.json`、检查 `skill_manifest.json` 过期与绝对路径告警。
+- `export_figures.py` v1.1.0 / `check_figure_files.py` v1.1.0：CJK 字体回退告警、输入表哈希、字体/matplotlib 版本；图检查增加 PNG 物理宽度偏差、JPEG DPI、PDF 字体嵌入/栅格对象、SVG 外链/script 与源数据哈希。
+- `reconcile_tables.py` 支持 `--key-map` 与 `--prefer-table`；`parse_dictionary.py` 输出 `requirements_checklist.json`。
+- 文档精简增补：`references/troubleshooting.md`、英文 Quick Start；`selftest.py` 扩展为 23 项。
+
 ## v1.5.0 (2026-12-21)
 
 - `clean_tabular.py`：支持 `.xlsx` 工作表（标准库 zip/XML）、`skip_rows`/`skip_footer_rows`/`header_rows`、扩展缺失哨兵（大小写不敏感、`#N/A`、`未检出`、`≤LOD` 等）、日期规范化（`_iso` 列）、`sig_figs` 透明舍入、常见单位量纲校验告警。
