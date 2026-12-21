@@ -53,4 +53,12 @@ python $SKILL_DIR/scripts/compare_baseline.py \
 python $SKILL_DIR/scripts/selftest.py --outdir /tmp/weekly_skill_selftest
 ```
 
-覆盖 GBK、无 BOM UTF-16、Markdown 管道表、表头单位注记、Excel 包装、NUL 控制字符、多行表头/脚注、日期/有效数字/量纲告警、xlsx 标准库读取、空表诚实状态、确定性复跑与图导出/检查。运行后检查 `selftest_report.json` 的 `failed` 应为 0。
+23 项覆盖：GBK、无 BOM UTF-16、Markdown 管道表、表头单位注记、Excel 包装、NUL 控制字符、多行表头/脚注、日期/有效数字/量纲告警、xlsx 标准库读取、空表、确定性复跑、图导出/检查与损坏图检测、字段级缺失哨兵、范围/±/小数逗号、字段歧义告警、多表 key-map 冲突、字典/工作单 checklist、动作审计、复跑哈希、嵌套 schema、交付门禁失败、PDF 提取降级、非法规则拒绝与 `run_case.py` 端到端编排。运行后检查 `selftest_report.json` 的 `failed` 应为 0。
+
+## 6. 总编排、PDF、显式动作与复跑
+
+- `run_case.py --case ... --input-dir ... --workdir ... --outdir ... [--rules ...] [--figure-spec ...] [--extra ...]`：自动发现输入并串起清洗/多表对齐/图/组装/门禁；无规则时用字典草稿并提示人工核对；写出 `environment_report.json`、`run_plan.json`、`run_summary.json`。
+- `extract_pdf_tables.py --pdf <pdf> --outdir <dir>`：PDF 表格提取；优先 `pdfplumber`，否则 `pdftotext -layout`，输出 `pageN_tableM.csv`、`pageN_text.txt` 与 `pdf_extract_manifest.json`（页码/表号/引擎/哈希）；启发式提取必须对照页面文本。
+- `apply_actions.py --cleaned <cleaned_table.csv> --outdir <dir> --outlier-action flag|exclude_rows|winsorize --duplicate-action group|drop_duplicates_keep_first|drop_duplicates_keep_last --winsorize "Hb:30:200"`：仅在工作单明确要求时使用，写 `actions_table.csv`/`action_log.json`/`actions_summary.json`，不覆盖原表；需更新结果/报告引用。
+- `repro_check.py --data ... --rules ... --outdir ...`：重复运行清洗并比较核心产物哈希（排除 `run.log` 时间戳），输出 `reproducibility.json`。
+- `validate_result.py` 支持嵌套 JSON Schema 的 `properties/required/type` 检查；`check_deliverables.py` 生成 `output_manifest.json` 并核对 `skill_manifest.json` 是否过期；错误处理见 `references/troubleshooting.md`。
