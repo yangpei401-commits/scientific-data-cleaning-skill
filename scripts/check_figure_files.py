@@ -95,7 +95,9 @@ def inspect_pdf(path):
     if b"%%EOF" not in data[-2048:]:
         return None, "PDF missing %%EOF marker"
     m = re.search(rb"/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]", data)
-    info = {"pages_marker": data.count(b"/Type /Page")}
+    info = {"pages_marker": data.count(b"/Type /Page"),
+            "embedded_fonts": data.count(b"/FontFile"),
+            "image_objects": data.count(b"/Subtype /Image")}
     if m:
         x0, y0, x1, y1 = map(float, m.groups())
         info["width_pt"] = x1 - x0
@@ -128,7 +130,9 @@ def inspect_svg(path):
     vb = re.search(r'\bviewBox="([^"]+)"', t)
     info = {"width_mm": _svg_len_mm(w.group(1)) if w else None,
             "height_mm": _svg_len_mm(h.group(1)) if h else None,
-            "has_viewBox": bool(vb)}
+            "has_viewBox": bool(vb),
+            "external_refs": bool(re.search(r'(?:href|xlink:href)\s*=\s*["\']https?://', text, re.I)),
+            "has_script": bool(re.search(r"<script\b", text, re.I))}
     return info, None
 
 
@@ -144,7 +148,7 @@ def check(figures_dir: str, min_dpi: float = 300, require_formats=None) -> dict:
         report["errors"].append(f"cannot read figure_manifest.json: {e}")
         return report
     if manifest.get("status") not in (None, "ok"):
-        report["warnings"].append(f"manifest status is {manifest.get('status')!r}")
+        report["errors"].append(f"manifest status is {manifest.get('status')!r}")
     figs = manifest.get("figures", [])
     if not figs:
         report["warnings"].append("figure_manifest has no figures")
@@ -155,6 +159,8 @@ def check(figures_dir: str, min_dpi: float = 300, require_formats=None) -> dict:
             fr["issues"].append("missing caption")
         if not fig.get("columns", {}).get("y"):
             fr["issues"].append("missing y column declaration")
+        for fw in fig.get("font_warnings", []) or []:
+            report["warnings"].append(f"figure {fid}: {fw}")
         if not fig.get("source_data"):
             fr["issues"].append("missing source_data (plotted values not traceable)")
         else:
@@ -163,6 +169,8 @@ def check(figures_dir: str, min_dpi: float = 300, require_formats=None) -> dict:
                 fr["issues"].append(f"source data file missing: {fig['source_data'].get('path')}")
             elif os.path.getsize(sp) == 0:
                 fr["issues"].append("source data file is empty")
+            elif fig["source_data"].get("sha256") and _sha256(sp) != fig["source_data"]["sha256"]:
+                fr["issues"].append("source data sha256 differs from manifest")
         formats = fig.get("formats") or []
         if require_formats:
             for rf in require_formats:
@@ -218,12 +226,36 @@ def check(figures_dir: str, min_dpi: float = 300, require_formats=None) -> dict:
                             mm_w = info["width_px"] / info["dpi"] * 25.4
                             mm_h = info["height_px"] / info["dpi"] * 25.4
                             item["physical_mm"] = {"width": round(mm_w, 2), "height": round(mm_h, 2)}
+                            declared_w = fig.get("width_mm")
+                            if declared_w:
+                                dev = abs(mm_w - float(declared_w)) / float(declared_w)
+                                if dev > 0.20:
+                                    item["issues"].append(
+                                        f"PNG physical width {mm_w:.1f}mm deviates >20% from declared {declared_w}mm")
+                                elif dev > 0.05:
+                                    report["warnings"].append(
+                                        f"figure {fid} png width {mm_w:.1f}mm differs from declared {declared_w}mm (tight bbox)")
+                    elif fmt == "jpeg":
+                        if info.get("dpi") is None:
+                            item["issues"].append("JPEG DPI metadata missing")
+                        elif info["dpi"] < min_dpi:
+                            item["issues"].append(f"JPEG DPI {info['dpi']} < {min_dpi}")
                     elif fmt == "pdf":
                         if not info.get("width_mm"):
                             item["issues"].append("PDF MediaBox not found")
+                        if not info.get("embedded_fonts"):
+                            report["warnings"].append(
+                                f"figure {fid} PDF has no embedded font (FontFile marker absent)")
+                        if info.get("image_objects"):
+                            report["warnings"].append(
+                                f"figure {fid} PDF contains {info['image_objects']} raster image object(s)")
                     elif fmt == "svg":
                         if not info.get("has_viewBox"):
                             item["issues"].append("SVG viewBox missing")
+                        if info.get("external_refs"):
+                            item["issues"].append("SVG contains external http(s) references")
+                        if info.get("has_script"):
+                            item["issues"].append("SVG contains script elements")
             if not item["ok"]:
                 fr["ok"] = False
                 fr["issues"].extend([f"{rel}: {i}" for i in item["issues"]])
