@@ -202,6 +202,23 @@ def scan_workorder(text):
     return {"mentioned_files": files, "requirement_signals": hits}
 
 
+def build_requirements_checklist(text):
+    """Extract explicit deliverable/processing requirements as a checklist."""
+    lines = [ln.strip(" -*\t") for ln in text.splitlines() if ln.strip()]
+    must = [ln for ln in lines if re.search(
+        r"必须|务必|必须包含|必须输出|must|required|should|需|要求", ln, re.I)]
+    outputs = []
+    for m in re.finditer(r"[`'\"]([^`'\"\n]+?\.(?:csv|tsv|xlsx|json|md|txt|png|pdf|svg|log))[`'\"]", text, re.I):
+        if m.group(1) not in outputs:
+            outputs.append(m.group(1))
+    return {
+        "must_requirements": must[:100],
+        "mentioned_output_files": outputs,
+        "checklist": [{"item": ln, "done": False, "evidence": ""} for ln in must[:100]],
+        "note": "Agent must explicitly mark each item done with an output path/field; do not assume completion.",
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Parse data dictionary into rules draft")
     ap.add_argument("--dictionary", required=True)
@@ -263,9 +280,15 @@ def main() -> int:
         try:
             wtext = open(args.workorder, encoding="utf-8-sig", errors="replace").read()
             wo = scan_workorder(wtext)
+            req = build_requirements_checklist(wtext)
+            wo["requirements_checklist"] = req
             report["workorder"] = wo
             if wo.get("mentioned_files"):
                 rules["_workorder_mentioned_files"] = wo["mentioned_files"]
+            req_path = os.path.join(os.path.dirname(os.path.abspath(args.report or args.out or ".")),
+                                    "requirements_checklist.json")
+            json.dump(req, open(req_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+            report["requirements_checklist"] = os.path.abspath(req_path)
         except OSError as e:
             report["warnings"].append(f"cannot read workorder: {e}")
 
