@@ -5,6 +5,6 @@
   "raw_snapshot": "raw_snapshot.csv",
   "rules_file": "example_rules.json",
   "rules_sha256": "f7d2aa15aac3abb070c2f5b694523da8c667de4d732b98a05f75852e612bd324",
-  "script_version": "1.5.0",
+  "script_version": "1.6.0",
   "seed": 20261214
 }
