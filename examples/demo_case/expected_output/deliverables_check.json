@@ -1,0 +1,66 @@
+{
+  "version": "1.0.0",
+  "outdir": "C:\\Users\\13342\\.bohrium\\desktop\\prod\\sessions\\d993c23e-8f7d-472a-91cc-2e8caf0e8ba0\\submission\\examples\\demo_case\\expected_output",
+  "status": "ok",
+  "errors": [],
+  "warnings": [],
+  "files_present": {
+    "result.json": true,
+    "cleaned_table.csv": true,
+    "quality_report.md": true,
+    "change_log.json": true,
+    "rules.json": true,
+    "input_manifest.json": true,
+    "consistency_check.json": true,
+    "run.log": true,
+    "validate_result.json": true,
+    "raw_snapshot.*": true
+  },
+  "json_parse": {
+    "result.json": true,
+    "change_log.json": true,
+    "rules.json": true,
+    "input_manifest.json": true,
+    "consistency_check.json": true,
+    "validate_result.json": true,
+    "summary.json": true
+  },
+  "utf8": {
+    "assemble_report.json": true,
+    "change_log.json": true,
+    "cleaned_table.csv": true,
+    "consistency_check.json": true,
+    "deliverables_check.json": true,
+    "input_manifest.json": true,
+    "quality_report.md": true,
+    "raw_snapshot.csv": true,
+    "result.json": true,
+    "rules.json": true,
+    "rules_used.json": true,
+    "run.log": true,
+    "summary.json": true,
+    "validate_result.json": true
+  },
+  "credentials": [],
+  "result_validation": {
+    "ok": true,
+    "errors": [],
+    "warnings": [
+      "referenced files not found next to result.json: example_input.csv"
+    ],
+    "missing_fields": [],
+    "missing_files": [
+      "example_input.csv"
+    ]
+  },
+  "consistency_check": {
+    "consistent": true
+  },
+  "figure_check": null,
+  "skill_resource_check": {
+    "files": 42,
+    "total_bytes": 225806,
+    "max_bytes": 44164,
+    "ok": true
+  }
+}
