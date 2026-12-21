@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "weekly-skill rules.json",
+  "type": "object",
+  "description": "Field-level cleaning rules. factor means raw value * factor = target-unit value.",
+  "properties": {
+    "encoding": {"type": "string", "description": "auto or explicit codec (utf-8, gb18030, big5, windows-1252, latin-1, utf-16-le...)"},
+    "delimiter": {"type": "string", "description": "auto, comma, semicolon, tab, pipe (use \\t for tab)"},
+    "sheet": {"type": ["string", "integer"], "description": "xlsx sheet name or 1-based index"},
+    "skip_rows": {"type": ["integer", "array"], "description": "drop first N lines or 1-based line numbers"},
+    "skip_footer_rows": {"type": "integer", "description": "drop last N lines (footnotes)"},
+    "header_rows": {"type": "integer", "minimum": 1, "default": 1, "description": "number of header rows to merge"},
+    "header_row": {"type": "integer", "minimum": 1, "description": "alias of header_rows"},
+    "missing_types": {
+      "type": "object",
+      "description": "sentinel text -> not_measured | below_lod | missing_entry",
+      "additionalProperties": {"enum": ["not_measured", "below_lod", "missing_entry"]}
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string"},
+          "alias": {"type": "array", "items": {"type": "string"}},
+          "unit": {"type": "string"},
+          "to_unit": {"type": "string"},
+          "target_unit": {"type": "string"},
+          "factor": {"type": "number"},
+          "conversion_factor": {"type": "number"},
+          "qc_min": {"type": "number"},
+          "qc_max": {"type": "number"},
+          "min": {"type": "number"},
+          "max": {"type": "number"},
+          "nonnegative": {"type": "boolean"},
+          "sig_figs": {"type": "integer", "minimum": 1},
+          "type": {"type": "string", "description": "number, string, date, datetime"},
+          "parse_date": {"type": "boolean"},
+          "date_formats": {"type": "array", "items": {"type": "string"}},
+          "source_timezone": {"type": "string"},
+          "to_timezone": {"type": "string"},
+          "description": {"type": "string"}
+        }
+      }
+    },
+    "dedup_keys": {"type": "array", "items": {"type": "string"}},
+    "normalize_keys": {"type": "array", "items": {"enum": ["lower", "strip", "unicode_nfkc", "collapse_space", "drop_unit"]}}
+  },
+  "required": ["fields"]
+}
