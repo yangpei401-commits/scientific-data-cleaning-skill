@@ -59,6 +59,10 @@ def main() -> int:
     ap.add_argument("--outdir", required=True)
     ap.add_argument("--merged", action="store_true")
     ap.add_argument("--normalize", default="lower,strip,nfkc")
+    ap.add_argument("--key-map", default=None,
+                    help="per-table key override: 't1=sample_id;t2=id,visit_date'")
+    ap.add_argument("--prefer-table", default=None,
+                    help="table whose non-empty value wins on conflict")
     args = ap.parse_args()
     os.makedirs(args.outdir, exist_ok=True)
 
@@ -66,6 +70,12 @@ def main() -> int:
     if not key_spec:
         raise SystemExit("--key or --keys is required (comma-separated)")
     key_cols = [k.strip() for k in key_spec.split(",") if k.strip()]
+    key_map = {}
+    if args.key_map:
+        for pair in args.key_map.split(";"):
+            if "=" in pair:
+                tn, ks = pair.split("=", 1)
+                key_map[tn.strip()] = [x.strip() for x in ks.split(",") if x.strip()]
     ops = [x.strip() for x in args.normalize.split(",") if x.strip()]
 
     tables = []
@@ -79,18 +89,20 @@ def main() -> int:
         raise SystemExit("no tables supplied")
 
     report = {"version": VERSION, "generated_at": datetime.now(timezone.utc).isoformat(),
-              "key_columns": key_cols, "normalize": ops, "tables": [],
+              "key_columns": key_cols, "key_map": key_map, "prefer_table": args.prefer_table,
+              "normalize": ops, "tables": [],
               "keys_in_all_tables": 0, "keys_in_multiple_tables": 0,
               "keys_with_conflicts": 0, "conflicts": [], "within_table_duplicates": {}}
     groups = {}
     for t in tables:
         header = t["header"]
+        t_keys = key_map.get(t["name"], key_cols)
         resolved = []
-        for k in key_cols:
+        for k in t_keys:
             match = next((h for h in header if h.lower() == k.lower()), None)
             resolved.append(match)
         if any(h is None for h in resolved):
-            raise SystemExit(f"table {t['name']}: key columns {key_cols} not all found in {header}")
+            raise SystemExit(f"table {t['name']}: key columns {t_keys} not all found in {header}")
         t["key_columns"] = resolved
         t["resolved_keys"] = resolved
         tinfo = {"name": t["name"], "path": os.path.abspath(t["path"]), "rows": len(t["rows"]),
@@ -113,6 +125,8 @@ def main() -> int:
     report["keys_in_multiple_tables"] = sum(1 for g in groups.values()
                                             if len({x["table"] for x in g}) > 1)
     table_order = [t["name"] for t in tables]
+    if args.prefer_table and args.prefer_table in table_order:
+        table_order = [args.prefer_table] + [x for x in table_order if x != args.prefer_table]
     merged_header = []
     for t in tables:
         for h in t["header"]:
