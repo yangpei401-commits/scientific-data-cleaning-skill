@@ -1,24 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Assemble /app/output/result.json and copy evidence files from a cleaning run.
+"""Assemble result.json + evidence files + optional figure artifacts.
 
 Usage:
     python scripts/assemble_result.py --case /input/case.json \
         --workdir /app/work/cleaned --outdir /app/output \
+        [--figures-dir /app/work/figures] \
         [--extra contract_values.json] [--status ok|partial|failed] \
         [--uncertainty "..."]
 
-The script:
-  1. copies the evidence files produced by clean_tabular.py to --outdir;
-  2. builds a standard result.json (case_id, status, input, cleaned_table,
-     results, anomalies, changes, rules, sources, uncertainty);
-  3. includes every output_contract field found in case.json (values coming
-     from the standard result, from --extra JSON, or heuristic mapping);
-  4. runs validate_result.py on the assembled result.
-
-Fields the script cannot infer from the cleaning run are left as null and
-listed in result.json["contract_fill_required"]; fill them via --extra (a JSON
-object whose keys are the contract field names). Never fabricate values.
+Copies cleaning evidence and figure artifacts to --outdir, builds a standard
+result.json, includes every output_contract field (from standard values,
+--extra JSON, or conservative name heuristics), runs strict validation, and
+writes assemble_report.json. Unknown contract fields become null and are listed
+in contract_fill_required; supply them via --extra, never fabricate values.
 """
 from __future__ import annotations
 
@@ -28,12 +23,15 @@ import os
 import shutil
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from validate_result import collect_required, collect_specs, find_case_id, validate  # noqa: E402
+
 COPY_FILES = [
     "cleaned_table.csv", "quality_report.md", "change_log.json",
     "consistency_check.json", "summary.json", "input_manifest.json",
     "rules_used.json", "run.log",
 ]
-COPY_GLOBS = ["raw_snapshot."]
+COPY_PREFIXES = ["raw_snapshot."]
 
 
 def load_json(path, default=None):
@@ -41,56 +39,6 @@ def load_json(path, default=None):
         return json.load(open(path, encoding="utf-8"))
     except Exception:
         return default
-
-
-def find_case_id(case: dict):
-    for k in ("case_id", "caseId", "caseID", "id"):
-        if isinstance(case.get(k), (str, int)) and str(case.get(k)).strip():
-            return str(case.get(k))
-    for k in ("case", "input", "meta"):
-        sub = case.get(k)
-        if isinstance(sub, dict):
-            val = find_case_id(sub)
-            if val:
-                return val
-    return None
-
-
-META_KEYS = {"type", "description", "version", "title", "notes", "required", "fields",
-             "properties", "schema", "output_contract", "outputContract"}
-
-
-def collect_contract_fields(contract):
-    names = []
-    if contract is None:
-        return names
-    if isinstance(contract, dict):
-        for key in ("fields", "required", "required_fields", "properties", "schema"):
-            if key in contract:
-                names.extend(collect_contract_fields(contract[key]))
-        for k, v in contract.items():
-            if k in META_KEYS:
-                continue
-            if isinstance(v, dict) and any(m in v for m in ("name", "field", "key")):
-                names.append(str(v.get("name") or v.get("field") or v.get("key")))
-            else:
-                names.append(str(k))
-    elif isinstance(contract, list):
-        for item in contract:
-            if isinstance(item, str):
-                names.append(item)
-            elif isinstance(item, dict):
-                nm = item.get("name") or item.get("field") or item.get("key") or item.get("id")
-                if nm:
-                    names.append(str(nm))
-                elif "properties" in item:
-                    names.extend(collect_contract_fields(item))
-    seen, out = set(), []
-    for n in names:
-        if n not in seen:
-            seen.add(n)
-            out.append(n)
-    return out
 
 
 def heuristic_value(key: str, result: dict, changes: list, summary: dict):
@@ -107,8 +55,6 @@ def heuristic_value(key: str, result: dict, changes: list, summary: dict):
         return result.get("anomalies", {}).get("duplicates")
     if "quality" in k or "report" in k:
         return result.get("quality_report")
-    if "clean" in k and "table" in k:
-        return result.get("cleaned_table")
     if "clean" in k:
         return result.get("cleaned_table")
     if "change" in k:
@@ -119,6 +65,8 @@ def heuristic_value(key: str, result: dict, changes: list, summary: dict):
         return [c for c in changes if c.get("kind") == "unit_convert"]
     if "encod" in k or "mojibake" in k or "乱码" in key:
         return [c for c in changes if str(c.get("kind", "")).startswith("mojibake")]
+    if "date" in k:
+        return [c for c in changes if str(c.get("kind", "")).startswith("date_")]
     if "source" in k:
         return result.get("sources")
     if "uncertain" in k or "limit" in k:
@@ -135,6 +83,8 @@ def heuristic_value(key: str, result: dict, changes: list, summary: dict):
         return summary.get("columns")
     if "consistent" in k:
         return summary.get("consistent")
+    if "figure" in k or "chart" in k or "plot" in k:
+        return result.get("figures")
     return None
 
 
@@ -143,7 +93,8 @@ def main() -> int:
     ap.add_argument("--case", required=True)
     ap.add_argument("--workdir", required=True)
     ap.add_argument("--outdir", required=True)
-    ap.add_argument("--extra", default=None, help="JSON object with contract-specific fields")
+    ap.add_argument("--figures-dir", default=None)
+    ap.add_argument("--extra", default=None)
     ap.add_argument("--status", default=None, choices=["ok", "partial", "failed"])
     ap.add_argument("--uncertainty", default=None)
     args = ap.parse_args()
@@ -154,10 +105,13 @@ def main() -> int:
 
     case = load_json(args.case, {}) or {}
     case_id = find_case_id(case)
-    contract = case.get("output_contract", case.get("outputContract")) if isinstance(case, dict) else None
-    if contract is None and isinstance(case.get("input"), dict):
-        contract = case["input"].get("output_contract", case["input"].get("outputContract"))
-    contract_fields = collect_contract_fields(contract)
+    contract = None
+    if isinstance(case, dict):
+        contract = case.get("output_contract", case.get("outputContract"))
+        if contract is None and isinstance(case.get("input"), dict):
+            contract = case["input"].get("output_contract", case["input"].get("outputContract"))
+    contract_fields = collect_required(contract)
+    contract_specs = collect_specs(contract)
 
     summary = load_json(os.path.join(workdir, "summary.json"), {}) or {}
     manifest = load_json(os.path.join(workdir, "input_manifest.json"), {}) or {}
@@ -172,16 +126,34 @@ def main() -> int:
         if os.path.exists(src):
             shutil.copyfile(src, os.path.join(outdir, name))
             copied.append(name)
-    for prefix in COPY_GLOBS:
-        for name in os.listdir(workdir):
-            if name.startswith(prefix):
-                shutil.copyfile(os.path.join(workdir, name), os.path.join(outdir, name))
-                copied.append(name)
-    # rules.json (readable copy of the rules actually applied)
+    for name in os.listdir(workdir):
+        if any(name.startswith(p) for p in COPY_PREFIXES):
+            shutil.copyfile(os.path.join(workdir, name), os.path.join(outdir, name))
+            copied.append(name)
     if rules_used.get("rules") is not None:
         json.dump(rules_used["rules"], open(os.path.join(outdir, "rules.json"), "w", encoding="utf-8"),
                   ensure_ascii=False, indent=2)
         copied.append("rules.json")
+
+    # 1b) optional figure artifacts (binary outputs are runtime artifacts)
+    figures_info = None
+    fig_dir = args.figures_dir or os.path.join(workdir, "figures")
+    if os.path.isdir(fig_dir) and os.listdir(fig_dir):
+        dst = os.path.join(outdir, "figures")
+        os.makedirs(dst, exist_ok=True)
+        for name in os.listdir(fig_dir):
+            src = os.path.join(fig_dir, name)
+            if os.path.isfile(src):
+                shutil.copyfile(src, os.path.join(dst, name))
+        fig_manifest = load_json(os.path.join(outdir, "figures", "figure_manifest.json"), {}) or {}
+        fig_check = load_json(os.path.join(outdir, "figures", "figure_check.json"), {}) or {}
+        figures_info = {
+            "directory": "figures",
+            "manifest": "figures/figure_manifest.json" if fig_manifest else None,
+            "check": "figures/figure_check.json" if fig_check else None,
+            "count": len(fig_manifest.get("figures", [])) if isinstance(fig_manifest, dict) else None,
+            "status": fig_check.get("status") if isinstance(fig_check, dict) else None,
+        }
 
     # 2) standard result
     field_stats = summary.get("field_stats", [])
@@ -191,8 +163,8 @@ def main() -> int:
     status = args.status or summary.get("status") or "partial"
     if status not in ("ok", "partial", "failed"):
         status = "partial"
-    if summary.get("status") == "empty_or_unreadable":
-        status = "partial"
+    if summary.get("status") in ("empty_or_unreadable", None):
+        status = args.status or "partial"
 
     result = {
         "case_id": case_id,
@@ -210,6 +182,10 @@ def main() -> int:
             "columns": summary.get("columns"),
             "field_stats": field_stats,
             "distribution_check": summary.get("distribution_check", {}),
+            "date_converted": summary.get("date_converted", 0),
+            "date_invalid": summary.get("date_invalid", 0),
+            "rounded_with_sig_figs": summary.get("rounded_with_sig_figs", 0),
+            "headers": summary.get("headers", []),
         },
         "quality_report": "quality_report.md",
         "consistency_check": "consistency_check.json",
@@ -229,6 +205,11 @@ def main() -> int:
         "consistency": {"consistent": consistency.get("consistent"),
                         "file": "consistency_check.json"},
     }
+    if figures_info:
+        result["figures"] = figures_info
+        result["sources"].append("figures/figure_manifest.json")
+    if summary.get("unit_warnings"):
+        result["warnings"] = summary["unit_warnings"]
 
     # 3) merge --extra (contract-specific values supplied by the Agent)
     extra = load_json(args.extra, {}) if args.extra else {}
@@ -242,14 +223,26 @@ def main() -> int:
     # 4) include every output_contract field
     fill_required = []
     for key in contract_fields:
-        if key in result and result[key] is not None:
+        if key in result and result[key] is not None and result[key] != "":
             continue
         val = heuristic_value(key, result, changes, summary)
-        if val is not None:
+        if val is not None and val != "":
             result[key] = val
         elif key not in result:
             result[key] = None
             fill_required.append(key)
+    # type coercion for declared simple types when unambiguous
+    for key, spec in contract_specs.items():
+        if not isinstance(spec, dict) or not isinstance(spec.get("type"), str):
+            continue
+        if key in result and result[key] is not None:
+            t = spec["type"].lower()
+            v = result[key]
+            if t in ("number", "integer") and isinstance(v, str):
+                try:
+                    result[key] = float(v) if t == "number" else int(float(v))
+                except ValueError:
+                    pass
     if fill_required:
         result["contract_fill_required"] = fill_required
         if isinstance(result.get("uncertainty"), str):
@@ -258,12 +251,11 @@ def main() -> int:
     result_path = os.path.join(outdir, "result.json")
     json.dump(result, open(result_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
-    # 5) run validate_result.py if present
-    vd = os.path.join(os.path.dirname(os.path.abspath(__file__)), "validate_result.py")
-    rc = 0
-    if os.path.exists(vd):
-        import subprocess
-        rc = subprocess.call([sys.executable, vd, "--case", args.case, "--result", result_path])
+    # 5) strict validation
+    val_report = validate(args.case, result_path)
+    json.dump(val_report, open(os.path.join(outdir, "validate_result.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=2)
+    rc = 0 if val_report.get("ok") else 1
 
     out = {
         "result": result_path,
@@ -271,12 +263,14 @@ def main() -> int:
         "contract_fields": contract_fields,
         "contract_fill_required": fill_required,
         "validate_exit": rc,
+        "validate_errors": val_report.get("errors", []),
+        "figures": figures_info,
         "note": "contract_fill_required 非空时，用 --extra <json> 提供这些字段的真实值后重新运行；不要留 null。",
     }
     json.dump(out, open(os.path.join(outdir, "assemble_report.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
     print(json.dumps(out, ensure_ascii=False, indent=2))
-    return 0 if not fill_required else 2
+    return 0 if (not fill_required and rc == 0) else 2
 
 
 if __name__ == "__main__":
