@@ -1,0 +1,22 @@
+{
+  "_comment": "Synthetic demo figure spec (not an official case result). Run export_figures.py with --workdir pointing to a cleaned demo output directory.",
+  "figures": [
+    {
+      "id": "fig_hb",
+      "kind": "bar",
+      "data": "cleaned_table.csv",
+      "x": "sample_id",
+      "y": "Hb_g/dL",
+      "title": "Hemoglobin by sample",
+      "xlabel": "Sample ID",
+      "ylabel": "Hemoglobin (g/dL)",
+      "caption": "Synthetic demo: cleaned hemoglobin values; missing S03 is excluded, not imputed.",
+      "source_note": "Source: cleaned_table.csv; no imputation.",
+      "panel_label": "A",
+      "width_mm": 89,
+      "dpi": 300,
+      "formats": ["png", "pdf", "svg"],
+      "palette": "okabe_ito"
+    }
+  ]
+}
