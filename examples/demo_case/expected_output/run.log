@@ -1,1 +1,1 @@
-2026-12-21 18:58:58,137 INFO input=examples/demo_case/example_input.csv sha256=d5db3090efa99eb2 rows=5 cols=3 changes=8 missing=3 outliers=1 dup_groups=1 consistent=True version=1.5.0 seed=20261214 elapsed=0.01s
+2026-12-21 21:18:22,870 INFO input=examples/demo_case/example_input.csv sha256=d5db3090efa99eb2 rows=5 cols=3 changes=8 missing=3 outliers=1 dup_groups=1 consistent=True version=1.6.0 seed=20261214 elapsed=0.01s
