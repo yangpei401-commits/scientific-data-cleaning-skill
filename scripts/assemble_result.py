@@ -29,7 +29,7 @@ from validate_result import collect_required, collect_specs, find_case_id, valid
 COPY_FILES = [
     "cleaned_table.csv", "quality_report.md", "change_log.json",
     "consistency_check.json", "summary.json", "input_manifest.json",
-    "rules_used.json", "run.log",
+    "rules_used.json", "rules_validation.json", "encoding_report.json", "run.log",
 ]
 COPY_PREFIXES = ["raw_snapshot."]
 
@@ -197,8 +197,8 @@ def main() -> int:
             "unexplained": [],
         },
         "rules": "rules.json",
-        "sources": ["input_manifest.json", "rules.json", "change_log.json",
-                    "consistency_check.json", "quality_report.md", "run.log"],
+        "sources": ["input_manifest.json", "rules.json", "rules_validation.json",
+                    "change_log.json", "consistency_check.json", "quality_report.md", "run.log"],
         "uncertainty": args.uncertainty or (
             "机械清洗与一致性断言已完成；涉及主观判断的异常/重复处置见 quality_report.md 与 change_log.json。"
             "未对缺失或无效源值做任何填补，未推断总体统计。"),
