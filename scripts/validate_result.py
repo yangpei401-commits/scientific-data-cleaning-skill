@@ -101,6 +101,41 @@ def find_case_id(case: dict):
     return None
 
 
+def collect_nested_checks(contract):
+    """Walk a JSON-Schema-like output_contract and return (path, spec, required)."""
+    out = []
+
+    def walk(node, prefix):
+        if not isinstance(node, dict):
+            return
+        props = node.get("properties")
+        if isinstance(props, dict):
+            req = set(node.get("required", []) or [])
+            for k, v in props.items():
+                path = f"{prefix}.{k}" if prefix else k
+                out.append((path, v, k in req))
+                walk(v, path)
+        items = node.get("items")
+        if isinstance(items, dict):
+            walk(items, prefix + "[]")
+
+    if isinstance(contract, dict) and ("properties" in contract or str(contract.get("type", "")).lower() == "object"):
+        walk(contract, "")
+    return out
+
+
+def _get_path(data, path):
+    cur = data
+    for part in path.split("."):
+        if part.endswith("[]"):
+            cur = cur.get(part[:-2]) if isinstance(cur, dict) else None
+            return None, False  # array item checks handled separately if needed
+        if not isinstance(cur, dict) or part not in cur:
+            return None, False
+        cur = cur[part]
+    return cur, True
+
+
 def _type_ok(value, expected: str) -> bool:
     t = expected.lower()
     if t == "string":
@@ -143,7 +178,9 @@ def _walk_paths(obj, out):
 def validate(case_path: str, result_path: str) -> dict:
     report = {"case": case_path, "result": result_path, "ok": False, "valid": False,
               "errors": [], "warnings": [], "missing_fields": [], "empty_fields": [],
-              "type_errors": [], "checked_fields": [], "contract_types": {},
+              "type_errors": [], "nested_checks": [], "nested_missing": [],
+              "nested_empty": [], "nested_type_errors": [],
+              "checked_fields": [], "contract_types": {},
               "case_id": {"expected": None, "actual": None, "ok": None},
               "referenced_files": [], "missing_files": []}
     try:
@@ -197,6 +234,27 @@ def validate(case_path: str, result_path: str) -> dict:
         report["missing_fields"] = list(required)
         report["errors"].append("result.json is not a JSON object")
 
+    # nested JSON-Schema-like checks (properties / required / items)
+    if isinstance(result, dict):
+        for path, spec, req in collect_nested_checks(contract):
+            if "[]" in path:
+                continue
+            report["nested_checks"].append({"path": path, "required": req,
+                                            "type": spec.get("type") if isinstance(spec, dict) else None})
+            val, present = _get_path(result, path)
+            if not present:
+                if req:
+                    report["nested_missing"].append(path)
+                continue
+            if val is None or val == "":
+                if req:
+                    report["nested_empty"].append(path)
+                continue
+            if isinstance(spec, dict) and isinstance(spec.get("type"), str):
+                if not _type_ok(val, spec["type"]):
+                    report["nested_type_errors"].append(
+                        {"path": path, "expected": spec["type"], "actual": type(val).__name__})
+
     if report["missing_fields"]:
         report["errors"].append("missing output_contract fields: " + ", ".join(report["missing_fields"]))
     if report["empty_fields"]:
@@ -204,6 +262,14 @@ def validate(case_path: str, result_path: str) -> dict:
     if report["type_errors"]:
         report["errors"].append("contract type errors: " + ", ".join(
             f"{e['field']} expected {e['expected']} got {e['actual']}" for e in report["type_errors"]))
+    if report["nested_missing"]:
+        report["errors"].append("missing nested contract fields: " + ", ".join(report["nested_missing"]))
+    if report["nested_empty"]:
+        report["errors"].append("empty nested contract fields: " + ", ".join(report["nested_empty"]))
+    if report["nested_type_errors"]:
+        report["errors"].append("nested contract type errors: " + ", ".join(
+            f"{e['path']} expected {e['expected']} got {e['actual']}"
+            for e in report["nested_type_errors"]))
 
     if isinstance(result, dict):
         if "status" not in result:
