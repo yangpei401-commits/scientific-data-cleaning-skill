@@ -64,6 +64,64 @@
   "date_invalid": 0,
   "rounded_with_sig_figs": 0,
   "unit_warnings": [],
+  "field_warnings": [],
+  "encoding_scores": [
+    {
+      "encoding": "utf-8",
+      "score": 1.0,
+      "chars": 89,
+      "ok": true
+    },
+    {
+      "encoding": "utf-8-sig",
+      "score": 1.0,
+      "chars": 89,
+      "ok": true
+    },
+    {
+      "encoding": "utf-16",
+      "score": 0.0,
+      "chars": 0,
+      "ok": false
+    },
+    {
+      "encoding": "utf-16-le",
+      "score": 0.0,
+      "chars": 0,
+      "ok": false
+    },
+    {
+      "encoding": "utf-16-be",
+      "score": 0.0,
+      "chars": 0,
+      "ok": false
+    },
+    {
+      "encoding": "gb18030",
+      "score": 1.0,
+      "chars": 89,
+      "ok": true
+    },
+    {
+      "encoding": "big5",
+      "score": 0.0,
+      "chars": 0,
+      "ok": false
+    },
+    {
+      "encoding": "windows-1252",
+      "score": 1.0,
+      "chars": 91,
+      "ok": true
+    },
+    {
+      "encoding": "latin-1",
+      "score": 0.989,
+      "chars": 91,
+      "ok": true
+    }
+  ],
+  "rules_valid": true,
   "headers": [
     "sample_id",
     "Hb",
