@@ -60,6 +60,15 @@
       "note": "auxiliary 3*IQR diagnostic only; does not modify values or _outlier_flag"
     }
   },
+  "date_converted": 0,
+  "date_invalid": 0,
+  "rounded_with_sig_figs": 0,
+  "unit_warnings": [],
+  "headers": [
+    "sample_id",
+    "Hb",
+    "CRP"
+  ],
   "cleaned_table": "cleaned_table.csv",
   "quality_report": "quality_report.md",
   "change_log": "change_log.json",
