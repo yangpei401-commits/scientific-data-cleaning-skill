@@ -8,7 +8,7 @@
     "sha256": {
       "example_input.csv": "d5db3090efa99eb2c3150daa9e31d8229d4c1a38c282753f924070125291bdc4"
     },
-    "version": "1.5.0",
+    "version": "1.6.0",
     "raw_snapshot": "raw_snapshot.csv",
     "input_manifest": "input_manifest.json"
   },
@@ -103,6 +103,7 @@
   "sources": [
     "input_manifest.json",
     "rules.json",
+    "rules_validation.json",
     "change_log.json",
     "consistency_check.json",
     "quality_report.md",
