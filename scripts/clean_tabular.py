@@ -34,9 +34,11 @@ import re
 import shutil
 import sys
 import unicodedata
+import xml.etree.ElementTree as ET
+import zipfile
 from datetime import datetime, timezone
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 SEED = 20261214
 
 # --------------------------------------------------------------------------
@@ -216,28 +218,60 @@ DEFAULT_SENTINELS = {
     "": "missing_entry",
     "NA": "not_measured",
     "N/A": "not_measured",
+    "N.A.": "not_measured",
     "na": "not_measured",
+    "n/a": "not_measured",
     "null": "missing_entry",
     "NULL": "missing_entry",
+    "None": "missing_entry",
+    "none": "missing_entry",
+    "nan": "missing_entry",
+    "NaN": "missing_entry",
+    "NAN": "missing_entry",
     ".": "missing_entry",
+    "...": "missing_entry",
+    "…": "missing_entry",
+    "-": "missing_entry",
+    "--": "missing_entry",
+    "—": "missing_entry",
+    "–": "missing_entry",
     "-999": "missing_entry",
     "-9999": "missing_entry",
     "-999.0": "missing_entry",
+    "-999.00": "missing_entry",
+    "#N/A": "missing_entry",
+    "#N/A N/A": "missing_entry",
+    "#VALUE!": "missing_entry",
     "ND": "not_measured",
     "nd": "not_measured",
     "N.D.": "not_measured",
+    "未检测": "not_measured",
+    "未测": "not_measured",
+    "未测定": "not_measured",
+    "missing": "not_measured",
+    "未检出": "below_lod",
+    "低于检出限": "below_lod",
+    "低于检测限": "below_lod",
+    "不能计算": "missing_entry",
+    "无法计算": "missing_entry",
 }
 
-_BELOW_LOD_RE = re.compile(r"^<[=\s]*([0-9.,eE+-]+|LOD|LOQ|DL)$", re.I)
+_BELOW_LOD_RE = re.compile(r"^(?:<|<=|≤)\s*([0-9.,eE+-]+|LOD|LOQ|DL|BLQ)?$", re.I)
+_BLQ_RE = re.compile(r"^(?:BLQ|LOQ|LOD|DL)$", re.I)
 
 
 def classify_missing(value: str, sentinels: dict) -> str | None:
     t = normalize_text(value)
     if t in sentinels:
         return sentinels[t]
-    if _BELOW_LOD_RE.match(t):
+    # case-insensitive fallback for sentinel spellings
+    tl = t.lower()
+    for k, v in sentinels.items():
+        if str(k).strip().lower() == tl and k != "":
+            return v
+    if _BELOW_LOD_RE.match(t) or _BLQ_RE.match(t):
         return "below_lod"
-    if t == "0" or t == "0.0" or t == "0.00":
+    if t in ("0", "0.0", "0.00", "0.000"):
         return None  # true zero, never treated as missing
     return None
 
@@ -282,10 +316,210 @@ def normalize_key(value: str, rules: list[str]) -> str:
 
 
 # --------------------------------------------------------------------------
+# Dates, significant figures, unit-factor sanity checks
+# --------------------------------------------------------------------------
+
+def _format_sig(value: float, sig: int) -> str:
+    if sig is None or sig <= 0:
+        return repr(round(value, 12))
+    return format(value, f".{int(sig)}g")
+
+
+def _normalize_unit(u: str) -> str:
+    return (normalize_text(u or "").replace("µ", "μ").replace("ug", "μg")
+            .replace(" ", "").lower())
+
+
+_UNIT_FACTORS = {
+    ("g/l", "mg/l"): 1000.0, ("mg/l", "g/l"): 0.001,
+    ("g/l", "g/dl"): 0.1, ("g/dl", "g/l"): 10.0,
+    ("mg/l", "mg/dl"): 0.1, ("mg/dl", "mg/l"): 10.0,
+    ("mg/l", "μg/ml"): 1.0, ("μg/ml", "mg/l"): 1.0,
+    ("g/l", "μg/ml"): 1000.0, ("μg/ml", "g/l"): 0.001,
+    ("g/dl", "mg/dl"): 10.0, ("mg/dl", "g/dl"): 0.1,
+}
+
+
+def unit_factor_warning(unit: str, to_unit: str, factor: float) -> str | None:
+    if not unit or not to_unit or factor is None:
+        return None
+    key = (_normalize_unit(unit), _normalize_unit(to_unit))
+    expected = _UNIT_FACTORS.get(key)
+    if expected is not None and abs(factor - expected) > 1e-6 * max(1.0, abs(expected)):
+        return f"factor {factor} for {unit} -> {to_unit} differs from conventional {expected}"
+    return None
+
+
+def _parse_date(value: str, fspec: dict) -> tuple[str | None, str | None]:
+    """Return (iso_string, error_reason). Supports ISO and common formats."""
+    t = normalize_text(value)
+    if not t:
+        return None, None
+    fmts = fspec.get("date_formats") or [
+        "%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%d/%m/%Y", "%m/%d/%Y",
+        "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M", "%d-%b-%Y", "%b %d, %Y",
+    ]
+    dt = None
+    try:
+        dt = datetime.fromisoformat(t.replace("Z", "+00:00"))
+    except ValueError:
+        for fmt in fmts:
+            try:
+                dt = datetime.strptime(t, fmt)
+                break
+            except ValueError:
+                continue
+    if dt is None:
+        return None, "unparseable_date"
+    src_tz = fspec.get("source_timezone")
+    dst_tz = fspec.get("to_timezone", fspec.get("timezone"))
+    if src_tz and dt.tzinfo is None:
+        try:
+            from zoneinfo import ZoneInfo
+            dt = dt.replace(tzinfo=ZoneInfo(src_tz))
+        except Exception:
+            pass
+    if dst_tz and dt.tzinfo is not None:
+        try:
+            from zoneinfo import ZoneInfo
+            dt = dt.astimezone(ZoneInfo(dst_tz))
+        except Exception:
+            pass
+    return dt.isoformat(), None
+
+
+# --------------------------------------------------------------------------
 # Reading
 # --------------------------------------------------------------------------
 
+def _read_xlsx_rows(path: str, sheet_spec=None) -> list[list[str]]:
+    """Read one .xlsx sheet as strings using only the standard library."""
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        shared = []
+        if "xl/sharedStrings.xml" in names:
+            root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+            for si in root.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}si"):
+                shared.append("".join(t.text or "" for t in si.iter(
+                    "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t")))
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        ns_r = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+        sheets = [(s.attrib.get("name", ""), s.attrib.get(ns_r, ""))
+                  for s in wb.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet")]
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        relmap = {r.attrib.get("Id"): r.attrib.get("Target", "") for r in rels}
+        if not sheets:
+            return []
+        chosen = None
+        if sheet_spec is None:
+            chosen = sheets[0]
+        else:
+            for idx, sh in enumerate(sheets, 1):
+                if str(sheet_spec) == str(idx) or str(sheet_spec) == sh[0]:
+                    chosen = sh
+                    break
+        if chosen is None:
+            chosen = sheets[0]
+        target = relmap.get(chosen[1], "worksheets/sheet1.xml")
+        if target.startswith("/"):
+            target = target.lstrip("/")
+        elif not target.startswith("xl/"):
+            target = "xl/" + target
+        target = os.path.normpath(target).replace("\\", "/")
+        root = ET.fromstring(z.read(target))
+        rows = []
+        main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        for row in root.iter(main + "row"):
+            cells = {}
+            maxc = 0
+            for c in row.findall(main + "c"):
+                ref = c.attrib.get("r", "A1")
+                letters = re.match(r"[A-Z]+", ref.upper())
+                if not letters:
+                    continue
+                ci = 0
+                for ch in letters.group(0):
+                    ci = ci * 26 + (ord(ch) - 64)
+                ci -= 1
+                t = c.attrib.get("t")
+                v = c.find(main + "v")
+                val = v.text if v is not None and v.text is not None else ""
+                if t == "s" and val:
+                    try:
+                        val = shared[int(val)]
+                    except (ValueError, IndexError):
+                        val = ""
+                elif t == "inlineStr":
+                    val = "".join(x.text or "" for x in c.iter(main + "t"))
+                elif t == "b":
+                    val = "TRUE" if val == "1" else "FALSE"
+                elif t == "e":
+                    val = val or "#ERROR"
+                cells[ci] = val
+                maxc = max(maxc, ci + 1)
+            rows.append([cells.get(i, "") for i in range(maxc)])
+        return rows
+
+
+def _apply_skip_and_header_rows(rows: list[list[str]], rules: dict, meta: dict):
+    """Apply skip_rows / skip_footer_rows / header_rows to raw rows."""
+    skip = rules.get("skip_rows")
+    if isinstance(skip, int) and skip > 0:
+        rows = rows[skip:]
+    elif isinstance(skip, list):
+        drop = {int(x) for x in skip if isinstance(x, int) or str(x).isdigit()}
+        rows = [r for i, r in enumerate(rows, 1) if i not in drop]
+    footer = rules.get("skip_footer_rows")
+    if isinstance(footer, int) and footer > 0 and footer < len(rows):
+        rows = rows[:-footer]
+    header_rows = rules.get("header_rows", rules.get("header_row", 1))
+    try:
+        header_rows = max(1, int(header_rows))
+    except (TypeError, ValueError):
+        header_rows = 1
+    rows = [r for r in rows if any(normalize_text(c) for c in r)]
+    if not rows:
+        return [], [], {"encoding": meta.get("encoding"), "delimiter": meta.get("delimiter"),
+                        "rows": 0, "header_changes": []}
+    header, header_changes = [], []
+    if header_rows > 1:
+        ncol = max(len(r) for r in rows[:header_rows])
+        for ci in range(ncol):
+            parts = []
+            for r in rows[:header_rows]:
+                cell = r[ci] if ci < len(r) else ""
+                fixed, changed = fix_mojibake(cell)
+                norm = normalize_text(fixed)
+                if norm and (not parts or parts[-1] != norm):
+                    parts.append(norm)
+                if changed:
+                    header_changes.append({"col": ci + 1, "before": cell, "after": norm})
+            header.append(" ".join(parts))
+    else:
+        for ci, cell in enumerate(rows[0]):
+            fixed, changed = fix_mojibake(cell)
+            norm = normalize_text(fixed)
+            if changed:
+                header_changes.append({"col": ci + 1, "before": cell, "after": norm})
+            header.append(norm)
+    body = rows[header_rows:]
+    meta = dict(meta)
+    meta.update({"rows": len(body), "header_changes": header_changes})
+    return header, body, meta
+
+
 def read_table(path: str, rules: dict) -> tuple[list[str], list[list[str]], dict]:
+    ext = os.path.splitext(path)[1].lower()
+    meta = {"encoding": "xlsx", "delimiter": "xlsx"}
+    if ext in (".xlsx", ".xlsm"):
+        try:
+            rows = _read_xlsx_rows(path, rules.get("sheet", rules.get("sheet_name")))
+        except Exception as exc:  # corrupt zip/xml -> honest empty result
+            meta["error"] = f"xlsx_read_error: {exc}"
+            return [], [], meta
+        return _apply_skip_and_header_rows(rows, rules, meta)
+
     data = open(path, "rb").read()
     enc = rules.get("encoding")
     if not enc or enc == "auto":
@@ -298,7 +532,8 @@ def read_table(path: str, rules: dict) -> tuple[list[str], list[list[str]], dict
     if text.startswith("\ufeff"):
         text = text.lstrip("\ufeff")
 
-    lines = [ln for ln in text.splitlines() if ln.strip()]
+    raw_lines = text.splitlines()
+    lines = [ln for ln in raw_lines if ln.strip()]
     if not lines:
         return [], [], {"encoding": enc, "delimiter": ",", "rows": 0, "header_changes": []}
 
@@ -316,17 +551,8 @@ def read_table(path: str, rules: dict) -> tuple[list[str], list[list[str]], dict
     rows = [r for r in reader if r]
     if not rows:
         return [], [], {"encoding": enc, "delimiter": delim, "rows": 0, "header_changes": []}
-
-    header, header_changes = [], []
-    for ci, cell in enumerate(rows[0]):
-        fixed, changed = fix_mojibake(cell)
-        norm = normalize_text(fixed)
-        if changed:
-            header_changes.append({"col": ci + 1, "before": cell, "after": norm})
-        header.append(norm)
-    body = rows[1:]
-    return header, body, {"encoding": enc, "delimiter": delim, "rows": len(body),
-                          "header_changes": header_changes}
+    meta.update({"encoding": enc, "delimiter": delim})
+    return _apply_skip_and_header_rows(rows, rules, meta)
 
 
 def _header_base(h: str) -> str:
@@ -356,13 +582,19 @@ def resolve_field(header: list[str], fspec: dict) -> int | None:
     for i, h in enumerate(header):
         if _header_base(h) in key_bases:
             return i
-    # 4) prefixed unit form, e.g. 'Hb_g/L' or 'CRP mg/L'
+    # 4) prefixed/unit form, e.g. 'Hb_g/L' or 'CRP mg/L'
     for i, h in enumerate(header):
         hl = normalize_text(h).lower()
         for k in keys:
             kl = normalize_text(k).lower()
             if hl.startswith(kl + " ") or hl.startswith(kl + "_") or hl.startswith(kl + "("):
                 return i
+    # 5) multi-row header token match, e.g. 'Value Hb' / 'Sample ID'
+    key_tokens = {_header_base(k) for k in keys} | alias_l
+    for i, h in enumerate(header):
+        tokens = re.split(r"[\s_/|]+", normalize_text(h).lower())
+        if any(tok in key_tokens for tok in tokens if tok):
+            return i
     return None
 
 
@@ -540,7 +772,10 @@ def main() -> int:
 
     # converted unit columns (appended after marker columns)
     conv_cols = []  # list of (source_col, new_col_index, factor, field_spec)
+    date_cols = []  # list of (source_col, new_col_index, field_spec)
+    unit_warnings = []
     out_header = list(header) + ["_missing_type", "_outlier_flag"]
+    # all unit columns first, then all date columns (must match row.extend order)
     for ci, fspec in field_idx.items():
         factor = _to_float(fspec.get("factor", fspec.get("conversion_factor")))
         to_unit = fspec.get("to_unit", fspec.get("target_unit"))
@@ -549,9 +784,22 @@ def main() -> int:
             if col_name not in out_header:
                 out_header.append(col_name)
             conv_cols.append((ci, out_header.index(col_name), factor, fspec))
+        warn = unit_factor_warning(fspec.get("unit"), to_unit, factor)
+        if warn:
+            unit_warnings.append({"field": header[ci], "warning": warn})
+    for ci, fspec in field_idx.items():
+        is_date = str(fspec.get("type", "")).lower() in ("date", "datetime", "date_time") or fspec.get("parse_date")
+        if is_date:
+            col_name = f"{header[ci]}_iso"
+            if col_name not in out_header:
+                out_header.append(col_name)
+            date_cols.append((ci, out_header.index(col_name), fspec))
 
     outlier_by_field = {header[ci]: 0 for ci in field_idx}
     missing_by_field = {h: 0 for h in header}
+    n_date_ok = 0
+    n_date_bad = 0
+    n_sig_rounded = 0
 
     cleaned = []
     for ri, row in enumerate(body):
@@ -610,12 +858,45 @@ def main() -> int:
                 conv_values.append("")
                 continue
             converted = num * factor
-            conv_values.append(repr(round(converted, 12)))
-            changes.append({"field": header[ci], "row": ri + 1, "kind": "unit_convert",
-                            "before": row[ci], "after": repr(round(converted, 12)),
-                            "rule": f"factor {factor} -> {fspec.get('to_unit', fspec.get('target_unit'))}",
-                            "reason": "unit normalisation"})
+            unrounded = repr(round(converted, 12))
+            sig = fspec.get("sig_figs")
+            after_str = _format_sig(converted, int(sig)) if sig not in (None, "") else unrounded
+            if sig not in (None, ""):
+                n_sig_rounded += 1
+            conv_values.append(after_str)
+            entry = {"field": header[ci], "row": ri + 1, "kind": "unit_convert",
+                     "before": row[ci], "after": after_str,
+                     "value_unrounded": unrounded,
+                     "rule": f"factor {factor} -> {fspec.get('to_unit', fspec.get('target_unit'))}",
+                     "reason": "unit normalisation"}
+            if sig not in (None, ""):
+                entry["sig_figs"] = int(sig)
+            changes.append(entry)
         row.extend(conv_values)
+
+        # 4b) date/datetime normalisation (preserve raw; add _iso column)
+        date_values = []
+        for (ci, new_col, fspec) in date_cols:
+            mt = classify_missing(row[ci], sentinels)
+            if mt:
+                date_values.append("")
+                continue
+            iso, err = _parse_date(row[ci], fspec)
+            if iso is None and err is None:
+                date_values.append("")
+                continue
+            date_values.append(iso or "")
+            if iso:
+                n_date_ok += 1
+                changes.append({"field": header[ci], "row": ri + 1, "kind": "date_convert",
+                                "before": row[ci], "after": iso,
+                                "rule": "date_format/timezone", "reason": "date normalisation"})
+            else:
+                n_date_bad += 1
+                changes.append({"field": header[ci], "row": ri + 1, "kind": "date_invalid",
+                                "before": row[ci], "after": "",
+                                "rule": "date_format/timezone", "reason": err or "invalid_date"})
+        row.extend(date_values)
         cleaned.append(row)
 
     # 5) duplicate grouping
@@ -681,6 +962,8 @@ def main() -> int:
     n_moji = sum(1 for c in changes if str(c["kind"]).startswith("mojibake"))
     n_conv = sum(1 for c in changes if c["kind"] == "unit_convert")
     n_out_ch = sum(1 for c in changes if c["kind"] == "outlier")
+    n_date_convert = sum(1 for c in changes if c["kind"] == "date_convert")
+    n_date_invalid = sum(1 for c in changes if c["kind"] == "date_invalid")
 
     # 7b) consistency check: re-read written table and compare with the stats above
     consistency = verify_consistency(out_path, header, meta["rows"], sentinels,
@@ -718,8 +1001,14 @@ def main() -> int:
         md += ["", "注：分布诊断仅为辅助方法学记录，不修改任何数值，也不覆盖 QC 上下限的 `_outlier_flag`。"]
     md += ["", "## 动作与影响", "",
            f"- 编码/乱码修复：{n_moji} 处",
-           f"- 单位转换：{n_conv} 处",
-           f"- 异常标记：{n_out_ch} 处（仅标记，未改值）",
+           f"- 单位转换：{n_conv} 处（按 sig_figs 舍入 {n_sig_rounded} 处，原值已保留）",
+           f"- 日期标准化：{n_date_convert} 处（无法解析 {n_date_invalid} 处）",
+           f"- 异常标记：{n_out_ch} 处（仅标记，未改值）"]
+    if unit_warnings:
+        md += ["", "## 规则告警（未改值）", ""]
+        for w in unit_warnings:
+            md.append(f"- `{w['field']}`：{w['warning']}")
+    md += [
            "", "## 一致性声明", "",
            ("经 `consistency_check.json` 重读清洗表逐项断言：本报告所有数字与 `cleaned_table.csv` 一致（已通过）。"
             if consistency.get("consistent") else
@@ -743,6 +1032,10 @@ def main() -> int:
                "field_stats": field_stats,
                "duplicate_group_details": dup_groups,
                "distribution_check": distribution,
+               "date_converted": n_date_convert, "date_invalid": n_date_invalid,
+               "rounded_with_sig_figs": n_sig_rounded,
+               "unit_warnings": unit_warnings,
+               "headers": header,
                "cleaned_table": "cleaned_table.csv", "quality_report": "quality_report.md",
                "change_log": "change_log.json", "consistency_check": "consistency_check.json"}
     json.dump(summary, open(os.path.join(args.outdir, "summary.json"), "w", encoding="utf-8"),
