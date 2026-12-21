@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Check that result.json honours the case's output_contract and case_id.
+"""Strict check that result.json honours output_contract, types, case_id and references.
 
 Usage:
     python scripts/validate_result.py --case /input/case.json --result /app/output/result.json
 
-Writes a machine-readable report next to the result (validate_result.json) and
-exits nonzero when a required contract field or the case_id is missing. The
-output_contract shape is read defensively: a dict of field -> spec, a list of
-field names/specs, or a schema with {"fields": [...]} are all understood.
+Writes validate_result.json next to result.json and exits nonzero on errors.
+Checks:
+  - case_id equals case.json's case_id (when present)
+  - every output_contract field is present, non-null, non-empty
+  - simple contract `type` declarations (string/number/integer/boolean/array/object)
+  - status is one of ok/partial/failed when present
+  - referenced relative artifact paths exist next to result.json
 """
 from __future__ import annotations
 
@@ -18,7 +21,8 @@ import os
 import sys
 
 META_KEYS = {"type", "description", "version", "title", "notes", "required", "fields",
-             "properties", "schema", "output_contract", "outputContract"}
+             "properties", "schema", "output_contract", "outputContract", "items",
+             "enum", "format", "example", "default"}
 
 
 def collect_required(contract):
@@ -56,6 +60,34 @@ def collect_required(contract):
     return out
 
 
+def collect_specs(contract):
+    """Return {field_name: spec_dict_or_description} for top-level fields."""
+    specs = {}
+    if isinstance(contract, dict):
+        for key in ("fields", "required", "required_fields", "properties", "schema"):
+            if key in contract:
+                specs.update(collect_specs(contract[key]))
+        for k, v in contract.items():
+            if k in META_KEYS:
+                continue
+            if isinstance(v, dict) and any(m in v for m in ("name", "field", "key")):
+                nm = str(v.get("name") or v.get("field") or v.get("key"))
+                specs.setdefault(nm, v)
+            else:
+                specs.setdefault(str(k), v)
+    elif isinstance(contract, list):
+        for item in contract:
+            if isinstance(item, str):
+                specs.setdefault(item, {})
+            elif isinstance(item, dict):
+                nm = item.get("name") or item.get("field") or item.get("key") or item.get("id")
+                if nm:
+                    specs.setdefault(str(nm), item)
+                elif "properties" in item:
+                    specs.update(collect_specs(item))
+    return specs
+
+
 def find_case_id(case: dict):
     for k in ("case_id", "caseId", "caseID", "id"):
         if isinstance(case.get(k), (str, int)) and str(case.get(k)).strip():
@@ -69,34 +101,74 @@ def find_case_id(case: dict):
     return None
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Validate result.json against case.json output_contract")
-    ap.add_argument("--case", required=True)
-    ap.add_argument("--result", required=True)
-    ap.add_argument("--out", default=None)
-    args = ap.parse_args()
+def _type_ok(value, expected: str) -> bool:
+    t = expected.lower()
+    if t == "string":
+        return isinstance(value, str)
+    if t in ("number", "float"):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if t == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if t == "boolean":
+        return isinstance(value, bool)
+    if t == "array":
+        return isinstance(value, list)
+    if t == "object":
+        return isinstance(value, dict)
+    if t == "null":
+        return value is None
+    return True  # unknown/union type: do not reject
 
-    report = {"case": args.case, "result": args.result, "ok": False, "missing_fields": [],
-              "warnings": [], "checked_fields": [], "case_id": {"expected": None, "actual": None, "ok": None}}
+
+def _is_path_like(s: str) -> bool:
+    if not isinstance(s, str) or not s or "://" in s or "\n" in s or len(s) > 260:
+        return False
+    low = s.lower()
+    return any(low.endswith(ext) for ext in
+               (".csv", ".tsv", ".json", ".md", ".txt", ".log", ".png", ".pdf",
+                ".svg", ".jpg", ".jpeg", ".xlsx", ".yaml", ".yml"))
+
+
+def _walk_paths(obj, out):
+    if isinstance(obj, str) and _is_path_like(obj):
+        out.append(obj)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            _walk_paths(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _walk_paths(v, out)
+
+
+def validate(case_path: str, result_path: str) -> dict:
+    report = {"case": case_path, "result": result_path, "ok": False, "valid": False,
+              "errors": [], "warnings": [], "missing_fields": [], "empty_fields": [],
+              "type_errors": [], "checked_fields": [], "contract_types": {},
+              "case_id": {"expected": None, "actual": None, "ok": None},
+              "referenced_files": [], "missing_files": []}
     try:
-        case = json.load(open(args.case, encoding="utf-8"))
+        case = json.load(open(case_path, encoding="utf-8"))
     except Exception as e:  # noqa: BLE001
-        report["warnings"].append(f"cannot read case.json: {e}")
+        report["errors"].append(f"cannot read case.json: {e}")
         case = {}
     try:
-        result = json.load(open(args.result, encoding="utf-8"))
+        result = json.load(open(result_path, encoding="utf-8"))
     except Exception as e:  # noqa: BLE001
-        report["warnings"].append(f"cannot read result.json: {e}")
+        report["errors"].append(f"cannot read result.json: {e}")
         result = {}
 
-    expected_id = find_case_id(case)
+    expected_id = find_case_id(case) if isinstance(case, dict) else None
     actual_id = result.get("case_id") if isinstance(result, dict) else None
     if expected_id is not None:
         report["case_id"] = {"expected": expected_id, "actual": actual_id,
                              "ok": str(actual_id) == expected_id}
+        if not report["case_id"]["ok"]:
+            report["errors"].append(f"case_id mismatch: expected {expected_id}, got {actual_id}")
     else:
         report["case_id"] = {"expected": None, "actual": actual_id,
                              "ok": bool(actual_id)}
+        if not actual_id:
+            report["warnings"].append("case.json has no case_id and result.json has none either")
 
     contract = None
     if isinstance(case, dict):
@@ -104,31 +176,74 @@ def main() -> int:
         if contract is None and isinstance(case.get("input"), dict):
             contract = case["input"].get("output_contract", case["input"].get("outputContract"))
     required = collect_required(contract)
+    specs = collect_specs(contract)
     report["checked_fields"] = required
+    report["contract_types"] = {}
     if isinstance(result, dict):
-        missing = [k for k in required if k not in result]
+        for k in required:
+            if k not in result:
+                report["missing_fields"].append(k)
+                continue
+            val = result.get(k)
+            if val is None or val == "":
+                report["empty_fields"].append(k)
+        for k, spec in specs.items():
+            if isinstance(spec, dict) and isinstance(spec.get("type"), str):
+                report["contract_types"][k] = spec["type"]
+                if k in result and result[k] is not None and not _type_ok(result[k], spec["type"]):
+                    report["type_errors"].append(
+                        {"field": k, "expected": spec["type"], "actual": type(result[k]).__name__})
     else:
-        missing = list(required)
-    report["missing_fields"] = missing
+        report["missing_fields"] = list(required)
+        report["errors"].append("result.json is not a JSON object")
 
-    # referenced artifacts should exist relative to the result directory
-    result_dir = os.path.dirname(os.path.abspath(args.result))
+    if report["missing_fields"]:
+        report["errors"].append("missing output_contract fields: " + ", ".join(report["missing_fields"]))
+    if report["empty_fields"]:
+        report["errors"].append("empty/null output_contract fields: " + ", ".join(report["empty_fields"]))
+    if report["type_errors"]:
+        report["errors"].append("contract type errors: " + ", ".join(
+            f"{e['field']} expected {e['expected']} got {e['actual']}" for e in report["type_errors"]))
+
+    if isinstance(result, dict):
+        if "status" not in result:
+            report["warnings"].append("result.json has no status field (ok/partial/failed)")
+        elif result.get("status") not in ("ok", "partial", "failed"):
+            report["errors"].append(f"invalid status: {result.get('status')!r}")
+
+    result_dir = os.path.dirname(os.path.abspath(result_path))
     referenced = []
     if isinstance(result, dict):
-        for key in ("cleaned_table", "quality_report", "change_log", "rules"):
-            val = result.get(key)
-            if isinstance(val, str) and val:
-                referenced.append(val)
-    missing_files = [p for p in referenced if not os.path.exists(os.path.join(result_dir, p))]
+        _walk_paths(result, referenced)
+    seen = set()
+    uniq = []
+    for p in referenced:
+        if p not in seen:
+            seen.add(p)
+            uniq.append(p)
+    report["referenced_files"] = uniq
+    missing_files = []
+    for p in uniq:
+        full = p if os.path.isabs(p) else os.path.join(result_dir, p)
+        if not os.path.exists(full):
+            missing_files.append(p)
+    report["missing_files"] = missing_files
     if missing_files:
         report["warnings"].append("referenced files not found next to result.json: " + ", ".join(missing_files))
 
-    if not isinstance(result, dict):
-        report["warnings"].append("result.json is not a JSON object")
-    elif "status" not in result:
-        report["warnings"].append("result.json has no status field (ok/partial/failed)")
+    report["ok"] = len(report["errors"]) == 0
+    report["valid"] = report["ok"]
+    return report
 
-    report["ok"] = (not missing) and bool(report["case_id"].get("ok"))
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Validate result.json against case.json output_contract")
+    ap.add_argument("--case", required=True)
+    ap.add_argument("--result", required=True)
+    ap.add_argument("--out", default=None)
+    args = ap.parse_args()
+    report = validate(args.case, args.result)
+    result_dir = os.path.dirname(os.path.abspath(args.result))
     out_path = args.out or os.path.join(result_dir, "validate_result.json")
     try:
         json.dump(report, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
