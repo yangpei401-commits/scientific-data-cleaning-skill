@@ -1,6 +1,10 @@
 {
   "encoding": "auto",
   "delimiter": "auto",
+  "sheet": 1,
+  "skip_rows": 0,
+  "skip_footer_rows": 0,
+  "header_rows": 1,
   "missing_types": {
     "": "missing_entry",
     "NA": "not_measured",
@@ -24,6 +28,14 @@
       "qc_max": null,
       "nonnegative": false,
       "sig_figs": null
+    },
+    {
+      "name": "visit_date",
+      "alias": ["采样日期", "date", "visit date"],
+      "type": "date",
+      "date_formats": ["%Y-%m-%d", "%Y/%m/%d", "%Y-%m-%d %H:%M:%S"],
+      "source_timezone": null,
+      "to_timezone": null
     },
     {
       "name": "hemoglobin",
