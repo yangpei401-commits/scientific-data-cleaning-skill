@@ -1,4 +1,4 @@
-# 科研数据清洗与处理 Skill（v1.5）提交说明
+# 科研数据清洗与处理 Skill（v1.6）提交说明
 
 GitHub 公开仓库：<https://github.com/yangpei401-commits/scientific-data-cleaning-skill>
 
@@ -19,7 +19,8 @@ GitHub 公开仓库：<https://github.com/yangpei401-commits/scientific-data-cle
 - `scripts/assemble_result.py` + `scripts/validate_result.py`：复制证据/图文件、按 `case.json` 的 `output_contract` 组装 `result.json`，严格校验 `case_id`、字段齐全非空、声明类型、状态枚举与引用路径；无法自动推断的契约字段明确列出并用 `--extra` 填真实值，不留 null、不编造。
 - `scripts/check_deliverables.py`：最终门禁（必交文件、UTF-8、JSON、契约、一致性、图检查、凭证扫描、Skill 资源限制）。
 - `scripts/selftest.py` + `scripts/compare_baseline.py`：11 项边界与确定性复跑自测；合成 demo 上真实运行 naive 基线（均值填补/整行去重/不修编码）与本 Skill 的客观对照。
-- 模板/文档：`templates/{rules_config.json,rules_schema.json,quality_report.md,data_dictionary.md,figure_spec.example.json}`、`references/{figure_standards.md,advanced_workflows.md}`、`CHANGELOG.md`、`LICENSE`、`skill_manifest.json`。
+- 模板/文档：`templates/{rules_config.json,rules_schema.json,quality_report.md,data_dictionary.md,figure_spec.example.json}`、`references/{figure_standards.md,advanced_workflows.md,troubleshooting.md}`、`CHANGELOG.md`、`LICENSE`、`skill_manifest.json`。
+- `scripts/run_case.py`（v1.6）：一键发现输入/字典/工作单/PDF，自动清洗每表、多表对齐、规范绘图、组装 `result.json`、最终门禁，并写出 `environment_report.json`/`run_plan.json`/`run_summary.json`；`extract_pdf_tables.py` 支持 PDF 表格提取（pdfplumber → pdftotext -layout 降级，带页码/哈希/页面文本）；`apply_actions.py` 显式执行工作单要求的剔除/盖帽/合并并逐行审计；`repro_check.py` 对实际输入复跑比较核心产物哈希；`clean_tabular.py v1.6.0` 增加字段级缺失哨兵、规则结构校验、编码候选分数报告、Excel 序列日期、范围/±/比较符防误解析、JSON 对象列表输入与字段匹配歧义告警；`validate_result.py` 支持嵌套 schema；`check_deliverables.py` 生成 `output_manifest.json` 并检查 `skill_manifest.json` 过期。
 
 **适用条件与限制**：适用于科研汇总/转录表清洗、工作单要求的 bar/barh/line/scatter/box/hist 图与多表主键对齐；不适用于统计建模/假设检验、复杂出版图（热图/生存曲线/森林图等）、数据库运维、实验设计与论文写作。缺失只分类标记不填补；空表、损坏 xlsx、编码不确定、matplotlib 缺失、主键/多表冲突均明确标注，不伪装成功。
 
@@ -27,5 +28,5 @@ GitHub 公开仓库：<https://github.com/yangpei401-commits/scientific-data-cle
 
 - **可核验闭环**：`raw_snapshot.*` + `input_manifest.json`（SHA-256）+ `rules.json` + `change_log.json` + `run.log` + `consistency_check.json` + `validate_result.json` + `deliverables_check.json` 形成从输入到结果的证据链；报告数字由清洗表程序化统计并重读断言。
 - **合成示例对照**（`examples/demo_case/`，非正式案例、非平台白板）：naive 基线在同一 demo 输入上对 5 个单元格做均值填补（含把 `-999`/单位后缀/乱码当数值处理），仅整行去重漏掉近似重复（0 行），不修乱码/不换算；本 Skill 0 填补，标记 3 处缺失、1 组近似重复（2 行）、修复 1 处乱码、完成 6 条单位换算，`consistent: true`，并导出通过检查的规范图与 `result.json`。该对照可用 `compare_baseline.py` 重跑，不构成对正式案例得分的声明。
-- **自测**：`selftest.py` 覆盖 GBK、无 BOM UTF-16、Markdown 管道表、表头单位注记、Excel 包装、NUL 控制字符、多行表头/脚注、日期/有效数字/量纲告警、xlsx 标准库读取、空表诚实状态、确定性复跑与图导出/检查，全部通过。
+- **自测**：`selftest.py` 扩展为 23 项：在原有 GBK、无 BOM UTF-16、Markdown、表头单位、Excel 包装、NUL、多行表头/脚注、日期/有效数字/量纲、xlsx、空表、确定性复跑与图导出/检查之外，新增字段级缺失哨兵、范围/±/小数逗号、字段歧义告警、多表 key-map 冲突、字典/工作单 checklist、动作审计、复跑哈希、嵌套 schema、交付门禁失败、损坏图检测、PDF 提取降级、非法规则拒绝与 `run_case.py` 端到端编排测试，全部通过。
 - **平台正式对照**：由组织方固定运行三个案例并比较加载 Skill 与基础 Agent 的实际结果；本提交不提供或伪造正式测试答案与平台分数。
