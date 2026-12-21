@@ -1,0 +1,73 @@
+{
+  "version": "1.0.0",
+  "files": [
+    {
+      "path": "change_log.json",
+      "bytes": 1730,
+      "sha256": "225fae81b3aa3aab715adf94b0593a6a1337d89e69df09d2e64f0c9ea1084df6"
+    },
+    {
+      "path": "cleaned_table.csv",
+      "bytes": 271,
+      "sha256": "ce5615edb5cef89624515f771777322ff7dd4fe44c69e65d751b8e06da3f7fa4"
+    },
+    {
+      "path": "consistency_check.json",
+      "bytes": 717,
+      "sha256": "a44eb066264019972b75efdcb34f42784ddaf0ac66c1c9e96008455a4f97bfe1"
+    },
+    {
+      "path": "encoding_report.json",
+      "bytes": 992,
+      "sha256": "11b4a90718700916bca21c0b04cad5c41967d77ee824419d54b7b4631d01028f"
+    },
+    {
+      "path": "input_manifest.json",
+      "bytes": 366,
+      "sha256": "e24136649c7ea13d394924861a393e8f21598e5c57b6261241e92b7195b29f36"
+    },
+    {
+      "path": "quality_report.md",
+      "bytes": 1318,
+      "sha256": "1bda1388cf8d31cc0b5269722235f0dd25c5e7c0a5a571458f978be19c0354d7"
+    },
+    {
+      "path": "raw_snapshot.csv",
+      "bytes": 91,
+      "sha256": "d5db3090efa99eb2c3150daa9e31d8229d4c1a38c282753f924070125291bdc4"
+    },
+    {
+      "path": "result.json",
+      "bytes": 3037,
+      "sha256": "618cb313c53509ee0927da9c440b6897e426d393f382eced167fa37ad007536f"
+    },
+    {
+      "path": "rules.json",
+      "bytes": 944,
+      "sha256": "a8cd1b2ad92835460a20a24283b032545b035d5f71fde52c6434b0c38ab3fc77"
+    },
+    {
+      "path": "rules_validation.json",
+      "bytes": 78,
+      "sha256": "0ed3ae400ef62f24565758c5bf336a446aeeba1817753512d3ae11f14021935b"
+    },
+    {
+      "path": "run.log",
+      "bytes": 213,
+      "sha256": "8d8610a20f78501f224391ab33b1921b66f1575c25ee8f90523edf1581302d2f"
+    },
+    {
+      "path": "summary.json",
+      "bytes": 2559,
+      "sha256": "245e59e3bca441f4217105f841a9b542974f70c98340b690ba5064b7834c820c"
+    },
+    {
+      "path": "validate_result.json",
+      "bytes": 989,
+      "sha256": "fa51f07ad7c1a307d732afc2ee2d6191dd590ffc92d7a6a7427fb9bcd6ebec5e"
+    }
+  ],
+  "file_count": 13,
+  "total_bytes": 13305,
+  "note": "sha256 manifest of all files in this output directory (excluding output_manifest.json and deliverables_check.json)"
+}
