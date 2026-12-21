@@ -26,11 +26,12 @@ import hashlib
 import json
 import math
 import os
+import re
 import struct
 import sys
 from datetime import datetime, timezone
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 OKABE_ITO = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00",
              "#56B4E9", "#F0E442", "#000000"]
 SUPPORTED = ("bar", "barh", "line", "scatter", "box", "hist")
@@ -172,9 +173,27 @@ def _plot_one(fig, rows, outdir, default_dpi, plt, np):
     elif error_spec not in (None, "", "none", "sd", "sem") and not isinstance(error_spec, str):
         raise ValueError(f"figure {fid}: unsupported error spec")
 
+    font_warnings = []
+    try:
+        from matplotlib import font_manager
+        avail = {f.name for f in font_manager.fontManager.ttflist}
+        cjk = ["Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "SimHei",
+               "WenQuanYi Zen Hei", "PingFang SC"]
+        font_list = ["Arial", "DejaVu Sans", "Liberation Sans"] + cjk
+        cjk_text = " ".join(str(x or "") for x in (fig.get("title"), fig.get("xlabel"),
+                                                   fig.get("ylabel"), fig.get("caption"),
+                                                   fig.get("source_note")))
+        needs_cjk = bool(re.search(r"[\u4e00-\u9fff]", cjk_text))
+        cjk_avail = [f for f in cjk if f in avail]
+        if needs_cjk and not cjk_avail:
+            font_warnings.append("CJK text present but no CJK font found; glyphs may be missing")
+    except Exception:
+        font_list = ["Arial", "DejaVu Sans", "Liberation Sans"]
+        cjk_avail = []
+        needs_cjk = False
     plt.rcParams.update({
         "font.family": "sans-serif",
-        "font.sans-serif": ["Arial", "DejaVu Sans", "Liberation Sans"],
+        "font.sans-serif": font_list,
         "font.size": 8,
         "axes.titlesize": 9,
         "axes.labelsize": 8,
@@ -359,6 +378,10 @@ def _plot_one(fig, rows, outdir, default_dpi, plt, np):
         "id": fid, "kind": kind, "title": title, "caption": caption,
         "source_note": fig.get("source_note", ""),
         "data_file": fig.get("data", ""),
+        "data_sha256": fig.get("_data_sha256"),
+        "font_warnings": font_warnings,
+        "font_family": plt.rcParams.get("font.sans-serif", []),
+        "matplotlib_version": plt.matplotlib.__version__,
         "columns": {"x": xcol, "y": ycol, "hue": huecol, "error": error_spec},
         "agg": agg or "none", "n_plotted_rows": len(pts),
         "width_mm": width_mm, "height_mm": height_mm, "dpi": dpi,
@@ -381,7 +404,8 @@ def main() -> int:
     spec_dir = os.path.dirname(os.path.abspath(args.spec))
     workdir = os.path.abspath(args.workdir)
     manifest = {"version": VERSION, "generated_at": datetime.now(timezone.utc).isoformat(),
-                "spec": os.path.abspath(args.spec), "status": "ok", "figures": [], "errors": []}
+                "spec": os.path.abspath(args.spec), "status": "ok", "figures": [], "errors": [],
+                "warnings": []}
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -410,6 +434,9 @@ def main() -> int:
                             if c and c not in cols]
             if missing_cols:
                 raise ValueError(f"columns not found: {missing_cols}")
+            fig = dict(fig)
+            fig["_data_path"] = data_path
+            fig["_data_sha256"] = hashlib.sha256(open(data_path, "rb").read()).hexdigest()
             rec = _plot_one(fig, rows, args.outdir, args.dpi, plt, np)
             rec["data_file"] = data_rel
             manifest["figures"].append(rec)
