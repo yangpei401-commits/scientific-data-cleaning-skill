@@ -20,5 +20,7 @@
   ],
   "contract_fill_required": [],
   "validate_exit": 0,
+  "validate_errors": [],
+  "figures": null,
   "note": "contract_fill_required 非空时，用 --extra <json> 提供这些字段的真实值后重新运行；不要留 null。"
 }
